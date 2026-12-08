@@ -7,11 +7,12 @@
   "plugins": [
     {
       "name": "nmg-sdlc",
-      "description": "Spec-driven delivery for Claude Code and Herdr: groomed issues, approved BDD specs in native plan mode, and automated implement/verify/deliver workers.",
+      "description": "Spec-driven delivery for Claude Code: groomed issues, approved BDD specs, and automated implement/verify/deliver workers, in the terminal and in Projects threads.",
       "source": {
         "source": "url",
         "url": "https://github.com/Nunley-Media-Group/nmg-sdlc.git",
-        "ref": "main"
+        "ref": "main",
+        "sha": "ad48c0c314041d9d55892a42a9c59746aec90cc5"
       },
       "category": "productivity",
       "keywords": [

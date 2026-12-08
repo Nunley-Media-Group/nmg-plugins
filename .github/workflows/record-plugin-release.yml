@@ -3,8 +3,8 @@ name: Record Plugin Release
 # claude.ai organization sync re-reads this marketplace only when its default branch receives a push. Entries track
 # each plugin repo's main with no pin, so a plugin release changes nothing here by itself and never reaches claude.ai.
 # Each plugin repo dispatches `<plugin>-main-updated` on every push to its main; when the plugin's version changed,
-# this workflow records it in releases.json and pushes, which starts the sync. Nothing is pinned: the version still
-# comes from the plugin's own .claude-plugin/plugin.json.
+# this workflow records it in releases.json, pins the release commit on the plugin's marketplace entry, and pushes.
+# The catalog change starts the sync. The version still comes from the plugin's own .claude-plugin/plugin.json.
 
 on:
   repository_dispatch:
@@ -21,6 +21,10 @@ on:
       version:
         description: The plugin version to record
         required: true
+        type: string
+      sha:
+        description: Full commit SHA of that release in the plugin repo
+        required: false
         type: string
 
 permissions:
@@ -46,7 +50,7 @@ jobs:
           EVENT_TYPE: ${{ github.event.action }}
           PLUGIN_INPUT: ${{ inputs.plugin }}
           VERSION: ${{ github.event.client_payload.version || inputs.version }}
-          SHA: ${{ github.event.client_payload.sha }}
+          SHA: ${{ github.event.client_payload.sha || inputs.sha }}
         run: node scripts/record-plugin-release.mjs
 
       - name: Push the record
@@ -58,7 +62,8 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add releases.json
+          git add releases.json .claude-plugin/marketplace.json
+          node scripts/validate-marketplace.mjs
           git commit -m "chore: record ${PLUGIN} ${VERSION}"
           for attempt in 1 2 3; do
             if git push origin HEAD:main; then exit 0; fi

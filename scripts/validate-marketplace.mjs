@@ -42,9 +42,10 @@ function validateSource(source, name) {
     if (source.ref !== "main") {
       throw new Error(`${CLAUDE_PATH} plugin ${name} must track ref main`);
     }
-    // The plugin repo's main is the source of truth, so no commit is pinned.
-    if ("sha" in source) {
-      throw new Error(`${CLAUDE_PATH} plugin ${name} must not pin a sha; it tracks main`);
+    // CI may pin the commit of the plugin's latest release (record-plugin-release.yml), so that each release changes
+    // this catalog and claude.ai sync picks it up. Only a full commit SHA is accepted.
+    if ("sha" in source && (typeof source.sha !== "string" || !/^[0-9a-f]{40}$/.test(source.sha))) {
+      throw new Error(`${CLAUDE_PATH} plugin ${name} sha must be a full 40-character commit SHA`);
     }
   }
 }

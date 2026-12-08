@@ -25,11 +25,11 @@ When adding or removing a plugin:
    - For a plugin repo whose `.claude-plugin/plugin.json` lives at the repo root, use
      `{"source": {"source": "url", "url": "https://github.com/owner/name.git", "ref": "main"}}`.
    - If the plugin lives in a subdirectory, use `source: "git-subdir"` with a `path`.
-   - Include `description` and `category`. Do not set `version` or `sha`: an entry tracks the plugin repo's `main`, and the version comes from its `.claude-plugin/plugin.json`. The validator rejects either field.
+   - Include `description` and `category`. Do not set `version`: the version comes from the plugin repo's `.claude-plugin/plugin.json`, and the validator rejects it. Do not hand-set `sha` either: CI pins it to each release's commit (see below).
 2. Run `node scripts/validate-marketplace.mjs`.
 3. Update `README.md` to list the plugin and its source repo.
 4. Open a PR.
 
-A plugin release needs no manual change here: its version comes from its own repo's `main`. claude.ai organization sync, however, re-reads this marketplace only when this repo's `main` receives a push, so each plugin repo dispatches `<plugin>-main-updated` (with `version` and `sha`) on every push to its `main`, and `record-plugin-release.yml` commits the new version to `releases.json` when it changed. That push starts the sync. `releases.json` pins nothing; never hand-edit it. A new plugin that should reach claude.ai promptly adds its event type to the workflow and a dispatch step (with a token that can dispatch here) to its own repo.
+A plugin release needs no manual change here: its version comes from its own repo's `main`. claude.ai organization sync, however, re-reads this marketplace only when this repo's `main` receives a push, so each plugin repo dispatches `<plugin>-main-updated` (with `version` and `sha`) on every push to its `main`, and when the version changed, `record-plugin-release.yml` records it in `releases.json` and pins that release's commit as the entry's `source.sha`, then pushes. claude.ai's automatic sync reacts to a change in `marketplace.json`, which is why the commit is pinned; a push that only changes other files did not start a sync (2026-12-08). Never hand-edit `releases.json` or a pinned `sha`. A new plugin that should reach claude.ai promptly adds its event type to the workflow and a dispatch step (with a token that can dispatch here) to its own repo.
 
 Plugin development happens entirely in each plugin's own repo. This repo is intentionally thin: it only points users at the plugins that make up the marketplace.
