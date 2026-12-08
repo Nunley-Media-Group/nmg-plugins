@@ -5,9 +5,9 @@
     "sha": "da99e5b2aed2feaf63ad00c5be2616ecf4268888"
   },
   "nmg-router": {
-    "version": "0.14.2",
-    "recordedAt": "2026-12-08T22:23:54.781Z",
-    "sha": "9f56fd7aeaa59ca8e0de4f09b816392d316526f0"
+    "version": "0.14.3",
+    "recordedAt": "2026-12-08T22:30:20.339Z",
+    "sha": "f586e9730d2ba6574dcf3c0aae0cad969cdb08d1"
   },
   "nmg-sdlc": {
     "version": "4.55.1",
