@@ -9,6 +9,9 @@ Claude Code plugin marketplace repository for Nunley Media Group. Each listed pl
 ```
 .claude-plugin/marketplace.json           — Claude Code marketplace catalog
 scripts/validate-marketplace.mjs          — Catalog validator (run in CI)
+scripts/record-plugin-release.mjs         — Records a plugin release in releases.json
+releases.json                             — Last recorded version of each plugin (written by CI only)
+.github/workflows/record-plugin-release.yml — Records a release on a plugin repo's dispatch
 .github/workflows/validate-marketplace.yml — Validates the catalog on PRs and pushes
 README.md                                 — Public docs: how to add the marketplace, plugin pointers
 ```
@@ -27,6 +30,6 @@ When adding or removing a plugin:
 3. Update `README.md` to list the plugin and its source repo.
 4. Open a PR.
 
-A plugin release needs no change here: its version comes from its own repo's `main`.
+A plugin release needs no manual change here: its version comes from its own repo's `main`. claude.ai organization sync, however, re-reads this marketplace only when this repo's `main` receives a push, so each plugin repo dispatches `<plugin>-main-updated` (with `version` and `sha`) on every push to its `main`, and `record-plugin-release.yml` commits the new version to `releases.json` when it changed. That push starts the sync. `releases.json` pins nothing; never hand-edit it. A new plugin that should reach claude.ai promptly adds its event type to the workflow and a dispatch step (with a token that can dispatch here) to its own repo.
 
 Plugin development happens entirely in each plugin's own repo. This repo is intentionally thin: it only points users at the plugins that make up the marketplace.
