@@ -2,9 +2,14 @@ name: Record Plugin Release
 
 # claude.ai organization sync re-reads this marketplace only when its default branch receives a push. Entries track
 # each plugin repo's main with no pin, so a plugin release changes nothing here by itself and never reaches claude.ai.
-# Each plugin repo dispatches `<plugin>-main-updated` on every push to its main (with the org secret
+# Each plugin repo dispatches `<plugin>-main-updated` on every push to its main (with its repository secret
 # NMG_PLUGINS_DISPATCH_TOKEN). When the version changed, it records it in releases.json, pins the release commit on the plugin's marketplace
 # entry, and pushes. The catalog change starts the sync. The version still comes from the plugin's own plugin.json.
+#
+# claude.ai's "Sync automatically" ignored every push made with the workflow's GITHUB_TOKEN (github-actions[bot]):
+# on 2026-12-08 each PR merged by a person synced within about 13 seconds, and no bot push synced at all. So the
+# record is pushed, and authored, as the owner of NMG_PLUGINS_PUSH_TOKEN (a token with Contents read/write on this
+# repository) when that secret is set. Without it, the bot pushes as before and a manual Resync is needed.
 
 on:
   repository_dispatch:
@@ -43,6 +48,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: main
+          token: ${{ secrets.NMG_PLUGINS_PUSH_TOKEN || github.token }}
 
       - name: Update releases.json
         id: record
@@ -57,10 +63,18 @@ jobs:
         if: steps.record.outputs.changed == 'true'
         env:
           SUMMARY: ${{ format('{0} {1}', steps.record.outputs.plugin, steps.record.outputs.version) }}
+          PUSH_TOKEN: ${{ secrets.NMG_PLUGINS_PUSH_TOKEN }}
         run: |
           set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -n "${PUSH_TOKEN:-}" ] && owner=$(GH_TOKEN="$PUSH_TOKEN" gh api user --jq '"\(.id) \(.login)"'); then
+            read -r owner_id owner_login <<<"$owner"
+            git config user.name "$owner_login"
+            git config user.email "${owner_id}+${owner_login}@users.noreply.github.com"
+          else
+            echo "::notice::No NMG_PLUGINS_PUSH_TOKEN: pushing as github-actions[bot], which claude.ai does not sync automatically."
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          fi
           git add releases.json .claude-plugin/marketplace.json
           node scripts/validate-marketplace.mjs
           git commit -m "chore: record ${SUMMARY}"
