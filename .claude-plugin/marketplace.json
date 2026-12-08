@@ -42,7 +42,7 @@
     },
     {
       "name": "nmg-game-dev",
-      "description": "Blender-first, Unreal-shipped content pipeline for NMG games: freeform asset authoring in Blender via MCP, checked by an asset contract and finalized into Desktop and Mobile variants in Unreal Engine.",
+      "description": "Blender-first, Godot-shipped content pipeline for NMG games: skills, MCP servers, a Blender add-on and a Godot add-on, through export, signing and shipping.",
       "source": {
         "source": "url",
         "url": "https://github.com/Nunley-Media-Group/nmg-game-dev.git",
