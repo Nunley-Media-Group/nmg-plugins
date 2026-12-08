@@ -34,6 +34,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
   group: record-plugin-release
@@ -78,6 +79,26 @@ jobs:
           git add releases.json .claude-plugin/marketplace.json
           node scripts/validate-marketplace.mjs
           git commit -m "chore: record ${SUMMARY}"
+          # A direct push as the token owner did not start a claude.ai sync either (2026-12-08 22:23:55, no refresh);
+          # every sync seen followed a merged pull request. So, with the push token, the record lands as a PR that the
+          # token owner opens and squash-merges at once. A failure there falls back to the direct push below.
+          if [ -n "${PUSH_TOKEN:-}" ]; then
+            branch="release-record/${SUMMARY// /-}-${GITHUB_RUN_ID}"
+            if git push origin "HEAD:refs/heads/${branch}"; then
+              head_sha=$(git rev-parse HEAD)
+              if pr=$(GH_TOKEN="$PUSH_TOKEN" gh api -X POST "repos/${GITHUB_REPOSITORY}/pulls" \
+                    -f title="chore: record ${SUMMARY}" -f head="$branch" -f base=main \
+                    -f body="Recorded by the record-plugin-release workflow (run ${GITHUB_RUN_ID})." --jq .number) \
+                 && GH_TOKEN="$PUSH_TOKEN" gh api -X PUT "repos/${GITHUB_REPOSITORY}/pulls/${pr}/merge" \
+                    -f merge_method=squash -f sha="$head_sha" >/dev/null; then
+                GH_TOKEN="$PUSH_TOKEN" gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${branch}" >/dev/null || true
+                echo "Recorded ${SUMMARY} through merged PR #${pr}"
+                exit 0
+              fi
+              echo "::warning::Could not open or merge the record PR; pushing to main directly."
+              GH_TOKEN="$PUSH_TOKEN" gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${branch}" >/dev/null 2>&1 || true
+            fi
+          fi
           for attempt in 1 2 3; do
             if git push origin HEAD:main; then exit 0; fi
             git pull --rebase origin main || { git rebase --abort; echo "::warning::main moved; the next release dispatch records it"; exit 0; }
