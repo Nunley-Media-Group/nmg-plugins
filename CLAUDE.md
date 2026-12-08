@@ -10,6 +10,7 @@ Claude Code plugin marketplace repository for Nunley Media Group. Each listed pl
 .claude-plugin/marketplace.json           — Claude Code marketplace catalog
 scripts/validate-marketplace.mjs          — Catalog validator (run in CI)
 scripts/record-plugin-release.mjs         — Records a plugin release in releases.json
+scripts/poll-plugin-releases.mjs         — Polls each plugin for a new release (scheduled)
 releases.json                             — Last recorded version of each plugin (written by CI only)
 .github/workflows/record-plugin-release.yml — Records a release on a plugin repo's dispatch
 .github/workflows/validate-marketplace.yml — Validates the catalog on PRs and pushes
@@ -30,6 +31,6 @@ When adding or removing a plugin:
 3. Update `README.md` to list the plugin and its source repo.
 4. Open a PR.
 
-A plugin release needs no manual change here: its version comes from its own repo's `main`. claude.ai organization sync, however, re-reads this marketplace only when this repo's `main` receives a push, so each plugin repo dispatches `<plugin>-main-updated` (with `version` and `sha`) on every push to its `main`, and when the version changed, `record-plugin-release.yml` records it in `releases.json` and pins that release's commit as the entry's `source.sha`, then pushes. claude.ai's automatic sync reacts to a change in `marketplace.json`, which is why the commit is pinned; a push that only changes other files did not start a sync (2026-12-08). Never hand-edit `releases.json` or a pinned `sha`. A new plugin that should reach claude.ai promptly adds its event type to the workflow and a dispatch step (with a token that can dispatch here) to its own repo.
+A plugin release needs no manual change here: its version comes from its own repo's `main`. claude.ai organization sync, however, re-reads this marketplace only when this repo's `main` receives a push, so `record-plugin-release.yml` polls every plugin's `plugin.json` every 10 minutes (the plugin repos are public, so no plugin repo needs a secret; a repo may also dispatch `<plugin>-main-updated` to record a release at once), and when the version changed, `record-plugin-release.yml` records it in `releases.json` and pins that release's commit as the entry's `source.sha`, then pushes. claude.ai's automatic sync reacts to a change in `marketplace.json`, which is why the commit is pinned; a push that only changes other files did not start a sync (2026-12-08). Never hand-edit `releases.json` or a pinned `sha`. A new plugin in a public github.com repo is polled with no further setup. A private plugin repo is not readable by the poll; it needs a dispatch step with a token that can dispatch here.
 
 Plugin development happens entirely in each plugin's own repo. This repo is intentionally thin: it only points users at the plugins that make up the marketplace.
