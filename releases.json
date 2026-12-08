@@ -1,4 +1,9 @@
 {
+  "nmg-router": {
+    "version": "0.14.1",
+    "recordedAt": "2026-12-08T21:29:19.950Z",
+    "sha": "4a3c88305c2eacb3da6386313be28739976e980c"
+  },
   "nmg-sdlc": {
     "version": "4.54.2",
     "recordedAt": "2026-12-08T20:52:18.023Z",

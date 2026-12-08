@@ -29,7 +29,8 @@
       "source": {
         "source": "url",
         "url": "https://github.com/Nunley-Media-Group/nmg-router.git",
-        "ref": "main"
+        "ref": "main",
+        "sha": "4a3c88305c2eacb3da6386313be28739976e980c"
       },
       "category": "productivity",
       "keywords": [
