@@ -46,7 +46,8 @@
       "source": {
         "source": "url",
         "url": "https://github.com/Nunley-Media-Group/nmg-game-dev.git",
-        "ref": "main"
+        "ref": "main",
+        "sha": "da99e5b2aed2feaf63ad00c5be2616ecf4268888"
       },
       "category": "development",
       "keywords": [
