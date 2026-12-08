@@ -2,16 +2,11 @@ name: Record Plugin Release
 
 # claude.ai organization sync re-reads this marketplace only when its default branch receives a push. Entries track
 # each plugin repo's main with no pin, so a plugin release changes nothing here by itself and never reaches claude.ai.
-# Every 10 minutes this workflow reads each plugin's .claude-plugin/plugin.json at its ref (the plugin repos are
-# public, so its own token suffices); a plugin repo may also dispatch `<plugin>-main-updated` to record a release at
-# once. When a version changed, it records it in releases.json, pins the release commit on the plugin's marketplace
+# Each plugin repo dispatches `<plugin>-main-updated` on every push to its main (with the org secret
+# NMG_PLUGINS_DISPATCH_TOKEN). When the version changed, it records it in releases.json, pins the release commit on the plugin's marketplace
 # entry, and pushes. The catalog change starts the sync. The version still comes from the plugin's own plugin.json.
 
 on:
-  # Every plugin repo is public, so a poll needs no secret in any plugin repo. A dispatch (nmg-sdlc sends one) only
-  # makes a release land sooner.
-  schedule:
-    - cron: '*/10 * * * *'
   repository_dispatch:
     types:
       - nmg-sdlc-main-updated
@@ -49,15 +44,7 @@ jobs:
         with:
           ref: main
 
-      - name: Poll every plugin for a new release
-        if: github.event_name == 'schedule'
-        id: poll
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/poll-plugin-releases.mjs
-
       - name: Update releases.json
-        if: github.event_name != 'schedule'
         id: record
         env:
           EVENT_TYPE: ${{ github.event.action }}
@@ -67,9 +54,9 @@ jobs:
         run: node scripts/record-plugin-release.mjs
 
       - name: Push the record
-        if: steps.record.outputs.changed == 'true' || steps.poll.outputs.changed == 'true'
+        if: steps.record.outputs.changed == 'true'
         env:
-          SUMMARY: ${{ steps.poll.outputs.summary || format('{0} {1}', steps.record.outputs.plugin, steps.record.outputs.version) }}
+          SUMMARY: ${{ format('{0} {1}', steps.record.outputs.plugin, steps.record.outputs.version) }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -79,6 +66,6 @@ jobs:
           git commit -m "chore: record ${SUMMARY}"
           for attempt in 1 2 3; do
             if git push origin HEAD:main; then exit 0; fi
-            git pull --rebase origin main || { git rebase --abort; echo "::warning::main moved; the next poll records it"; exit 0; }
+            git pull --rebase origin main || { git rebase --abort; echo "::warning::main moved; the next release dispatch records it"; exit 0; }
           done
           exit 1

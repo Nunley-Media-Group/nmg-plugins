@@ -41,7 +41,7 @@ claude plugin update nmg-router@nmg-plugins
 claude plugin update nmg-game-dev@nmg-plugins
 ```
 
-Each entry tracks its plugin repository's `main` branch, with no pinned version; CI pins the commit of a plugin's latest release. A plugin's version is the one in its own `.claude-plugin/plugin.json` on `main`, so a release needs no manual change here. For claude.ai organization sync, which re-reads this marketplace only on a push to `main`, CI pins each new release's commit on the plugin's entry (and records the version in `releases.json`) within about 10 minutes of the release (CI polls each plugin's `plugin.json`), and that catalog change starts the sync. The version still comes from the plugin's own `plugin.json`.
+Each entry tracks its plugin repository's `main` branch, with no pinned version; CI pins the commit of a plugin's latest release. A plugin's version is the one in its own `.claude-plugin/plugin.json` on `main`, so a release needs no manual change here. For claude.ai organization sync, which re-reads this marketplace only on a push to `main`, CI pins each new release's commit on the plugin's entry (and records the version in `releases.json`) as soon as the plugin repository dispatches its release, and that catalog change starts the sync. The version still comes from the plugin's own `plugin.json`.
 
 ## Documentation
 
