@@ -119,6 +119,7 @@ test("runCli updates catalog, snapshot, releases, and all three harness manifest
   let captured = "";
   const res = runCli({
     argv: ["--plugin", "nmg-sdlc", "--version", "6.0.0", "--sha", sha, "--local-source", src],
+    env: {},
     cwd: dir,
     now: () => "2026-12-11T00:00:00Z",
     stdout: { write: (s) => { captured += s; } },
