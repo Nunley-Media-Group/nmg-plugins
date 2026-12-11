@@ -35,7 +35,32 @@ codex plugin add nmg-game-dev@nmg-plugins
 
 ### Google Antigravity
 
-Clone `Nunley-Media-Group/nmg-plugins` locally and install from the Marketplace / Plugins Manager using `plugins.json`, or run each plugin directly from `plugins/nmg-sdlc` and `plugins/nmg-game-dev`.
+Antigravity's built-in Marketplace does not take third-party catalog URLs, so register a local clone of `nmg-plugins` via `plugins.json` or install individual plugins directly:
+
+**Option 1 — Load the marketplace via `plugins.json` (global or per-workspace):**
+
+Add `~/.gemini/config/plugins.json` (global) or `<project>/.agents/plugins.json` (workspace):
+
+```json
+{
+  "entries": [
+    {
+      "path": "/path/to/nmg-plugins/plugins"
+    }
+  ]
+}
+```
+
+Use `"include_only": ["nmg-sdlc"]` or `"exclude": ["nmg-game-dev"]` if you only want specific plugins active in non-game workspaces, or toggle plugins in **Customizations > Installed**. Updating is then just `git pull` inside `nmg-plugins`.
+
+**Option 2 — Install individual plugins via Antigravity CLI / TUI:**
+
+```bash
+agy plugin install https://github.com/Nunley-Media-Group/nmg-sdlc
+agy plugin install https://github.com/Nunley-Media-Group/nmg-game-dev
+```
+
+Or in a session TUI from a local clone: `/plugin install /path/to/nmg-plugins/plugins/nmg-sdlc`.
 
 ## Releases & Validation
 
