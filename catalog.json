@@ -28,7 +28,7 @@
       "upstream": {
         "url": "https://github.com/Nunley-Media-Group/nmg-sdlc.git",
         "ref": "main",
-        "sha": "5a8b87ad48afb7599c3c692e2aafaa596660fc15"
+        "sha": "2f359dcb6f837cca2e630e1ee2e37c2c9ca65561"
       },
       "include": [
         "VERSION",
