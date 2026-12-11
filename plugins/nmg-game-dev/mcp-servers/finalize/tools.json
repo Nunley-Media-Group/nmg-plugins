@@ -1,0 +1,168 @@
+{
+  "server": "finalize",
+  "tools": [
+    {
+      "name": "finalize_asset",
+      "description": "Finalize an authored collection, or a batch of requests, through every step into the Godot project: exports .glb Desktop and Mobile variants under export_root (default <project>/game/assets), runs godot --headless --import once and probes each variant against its nmg-asset.json (import_godot), and imports one animation .glb per rig clip as a Godot animation library (import_anims). Failures carry a code and remediation, e.g. godot.not_found, import_godot.project_missing, import_godot.import_failed, import_godot.mismatch, import_godot.terrain_height_mismatch. Pass exactly one of collection or requests, a list of finalize requests that run one at a time in order under one job lock; the top-level options fill in any key a request omits. fail_fast skips the rest of a batch after a failure, otherwise the rest still run. skip_up_to_date (batch only) skips each collection that check_finalized reports up to date, counting it under result.batch.up_to_date. wait_for_lock waits for another finalize job to release the lock, for at most lock_wait_seconds, instead of failing with finalize.job_running. compatible_with lists <Category>/<Name> characters whose Desktop skeleton must hold every bone the clips animate. Returns {job_id, status} at once; includes the result when the job finishes within wait_seconds (0-150), and for a batch result.batch lists each collection's state with succeeded, failed, and skipped counts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$"},
+          "category": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$"},
+          "asset_class": {"type": "string", "enum": ["small_prop", "standard_prop", "hero_prop", "character", "environment_piece", "terrain"]},
+          "export_root": {"type": ["string", "null"], "description": "Directory the variants are written under, inside the Godot project. Defaults to <project>/game/assets."},
+          "blend": {"type": ["string", "null"]},
+          "budgets_path": {"type": ["string", "null"]},
+          "material_variants_path": {"type": ["string", "null"]},
+          "force": {"type": "boolean", "default": false},
+          "wait_seconds": {"type": "number", "minimum": 0, "maximum": 150, "default": 0},
+          "requests": {
+            "type": ["array", "null"],
+            "items": {"type": "object"},
+            "description": "A batch: finalize request objects with the collection keys (collection, category, asset_class, export_root, blend, budgets_path, device, compatible_with, material_variants_path). Exclusive with collection."
+          },
+          "fail_fast": {"type": "boolean", "default": false},
+          "skip_up_to_date": {"type": "boolean", "default": false, "description": "Batch only (requests). An item that check_finalized reports up to date runs no step and is counted under result.batch.up_to_date. With collection, the call fails with finalize.invalid_request."},
+          "wait_for_lock": {"type": "boolean", "default": false},
+          "lock_wait_seconds": {"type": ["number", "null"], "minimum": 0},
+          "compatible_with": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9]*/[A-Z][A-Za-z0-9]*$"}, "default": []}
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "run_finalize_step",
+      "description": "Run one finalize step (validate, bake, variants, export, export_anims, reimport, import_godot, or import_anims) through the same implementation finalize_asset uses; the steps it depends on run first, from the cache when they are there. export_root defaults to <project>/game/assets. Returns {job_id, status} at once, or the finished result within wait_seconds (0-150). wait_for_lock and lock_wait_seconds bound the wait for another job's lock.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "step": {"type": "string", "enum": ["validate", "bake", "variants", "export", "export_anims", "reimport", "import_godot", "import_anims"]},
+          "collection": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$"},
+          "category": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$"},
+          "asset_class": {"type": "string", "enum": ["small_prop", "standard_prop", "hero_prop", "character", "environment_piece", "terrain"]},
+          "export_root": {"type": ["string", "null"], "description": "Directory the variants are written under, inside the Godot project. Defaults to <project>/game/assets."},
+          "blend": {"type": ["string", "null"]},
+          "budgets_path": {"type": ["string", "null"]},
+          "material_variants_path": {"type": ["string", "null"]},
+          "force": {"type": "boolean", "default": false},
+          "wait_seconds": {"type": "number", "minimum": 0, "maximum": 150, "default": 0},
+          "wait_for_lock": {"type": "boolean", "default": false},
+          "lock_wait_seconds": {"type": ["number", "null"], "minimum": 0},
+          "compatible_with": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9]*/[A-Z][A-Za-z0-9]*$"}, "default": []}
+        },
+        "required": ["step", "collection"]
+      }
+    },
+    {
+      "name": "reduce_asset",
+      "description": "Reduce a generated collection to its Desktop triangle budget and bake its look onto the reduced mesh (#139). The originals move to the hidden <Name>_High collection. Returns {job_id, status} at once; includes the result when the job finishes within wait_seconds (0-150). terrain is refused.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$"},
+          "asset_class": {"type": "string", "description": "small_prop, standard_prop, hero_prop, character, or environment_piece. Any other value, including terrain, is refused with reduce.class_unsupported."},
+          "blend": {"type": ["string", "null"]},
+          "budgets_path": {"type": ["string", "null"]},
+          "device": {"type": "string", "enum": ["GPU", "CPU"], "default": "GPU"},
+          "cage_extrusion": {"type": ["number", "null"], "exclusiveMinimum": 0},
+          "max_ray_distance": {"type": ["number", "null"], "exclusiveMinimum": 0},
+          "miss_threshold": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+          "parts": {"type": ["object", "null"], "additionalProperties": {"type": "object"}},
+          "wait_seconds": {"type": "number", "minimum": 0, "maximum": 150, "default": 0}
+        },
+        "required": ["collection", "asset_class"]
+      }
+    },
+    {
+      "name": "import_audio",
+      "description": "Import a saved ElevenLabs sound effect or music file into the Godot project. Stores a 16-bit WAV under SourceArt/Audio/<SFX|Music>/ and finishes the game copy unless finish is false: trims leading silence below -50 dBFS, cuts to max_seconds with a 20 ms fade-out, crossfades a looping seam over loop_crossfade_ms, and matches loudness to loudness_lufs (default -16 sfx, -18 music, with a -1 dBFS peak ceiling). A sound effect is copied to game/assets/Audio/<name>.wav and imported as an AudioStreamWAV; music is encoded with ffmpeg to game/assets/Audio/<name>.ogg and imported as an AudioStreamOggVorbis (looping when loop is true). loop and the finishing settings are stored per sound in SourceArt/Audio/audio.json and reused when omitted. The result names godot_asset, imported_to_godot, finish, settings, and refreshed_tables (the Audio component name tables this import changed); without Godot it reports imported_to_godot false with a warning. A failed table refresh, such as audio.duplicate_sound, returns refresh_warning with its code and remediation, and the sound is still imported. Returns the result, or an error object (e.g. audio.ffmpeg_not_found).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file": {"type": "string"},
+          "name": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$"},
+          "kind": {"type": "string", "enum": ["sfx", "music"]},
+          "loop": {"type": ["boolean", "null"], "description": "true makes the imported stream loop and crossfades its seam. Omit for the stored value, or false."},
+          "max_seconds": {"type": ["number", "null"], "exclusiveMinimum": 0, "description": "Cut the finished sound to at most this many seconds. Omit to keep the stored value."},
+          "loudness_lufs": {"type": ["number", "null"], "minimum": -40, "maximum": -5, "description": "Integrated loudness target in LUFS. Omit for the stored value, or -16 (sfx) and -18 (music)."},
+          "loop_crossfade_ms": {"type": ["integer", "null"], "minimum": 0, "description": "Loop seam crossfade length in milliseconds, capped at a quarter of the sound. Omit for the stored value, or 500."},
+          "finish": {"type": ["boolean", "null"], "description": "false imports the stored WAV unchanged. Omit for the stored value, or true."}
+        },
+        "required": ["file", "name", "kind"]
+      }
+    },
+    {
+      "name": "refresh_audio_table",
+      "description": "Rewrite each Audio component's name table (game/systems/*/audio_table.tres) from the sounds imported under game/assets/Audio/ and the region music fields in the design backlog, so a sound that import_audio added is in the table. Writes nothing when the tables are current, so a second call is a no-op. Returns {refreshed_tables: [...]}, the project-relative tables whose text changed, or an error object with audio.godot_project_missing, audio.backlog_invalid, audio.table_unreadable, audio.table_unwritable, or audio.duplicate_sound (two sound files share a name, and nothing is written).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {"type": ["string", "null"], "description": "The consumer project root that holds game/. Defaults to CLAUDE_PROJECT_DIR, else the working directory."}
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "game_screenshot",
+      "description": "Save a PNG of the running consumer game after a delay, so an asset can be reviewed under the game's own lighting and materials. Runs the Godot project in a window with the launch options and NmgLaunch's --nmg-shot flag: the root viewport is written to path and the game quits. A relative path resolves against the consumer project. Returns {path, width, height}, or an error object with shot.invalid_after, shot.invalid_path (path is a folder or cannot be written), godot.project_missing, godot.not_found, or shot.no_image (the game exited without writing the PNG; the message carries its last output lines).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {"type": "string", "description": "Where to write the PNG. A relative path resolves against the consumer project."},
+          "after": {"type": "number", "minimum": 0, "maximum": 60, "default": 3},
+          "options": {"type": ["array", "null"], "items": {"type": "string"}, "description": "Launch options for the game, for example [\"--at=Forest\", \"--hour=18\"]."}
+        },
+        "required": ["path"]
+      }
+    },
+    {
+      "name": "check_finalized",
+      "description": "Say whether assets are up to date, from their finalize records, without running anything. Pass one category and collection, or assets as a list of {category, collection} objects, not both. Returns {assets: [...]} with, per asset, category, collection, up_to_date, reason, and record ({state, ended_at, error_code}, or null without a record). Reasons: up_to_date; no_record; record_unreadable; last_run_failed; not_full_run; no_source_blend; source_missing; source_newer (the .blend changed after the run began); import_missing; project_missing. The check reads only the record and file times, so it starts no Blender or Godot and takes no cache lock. export_root defaults to <project>/game/assets.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {"type": ["string", "null"], "pattern": "^[A-Z][A-Za-z0-9]*$"},
+          "collection": {"type": ["string", "null"], "pattern": "^[A-Z][A-Za-z0-9]*$"},
+          "assets": {
+            "type": ["array", "null"],
+            "items": {
+              "type": "object",
+              "properties": {
+                "category": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$"},
+                "collection": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$"}
+              },
+              "required": ["category", "collection"]
+            },
+            "description": "Several assets to check. Exclusive with category and collection."
+          },
+          "export_root": {"type": ["string", "null"], "description": "Directory the variants are written under. Defaults to <project>/game/assets."}
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "get_finalize_job",
+      "description": "Return a finalize job's state, step, progress, message, batch progress (total, completed, current collection and index, and each item's state), and result or error. An unknown id returns finalize.job_not_found.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {"type": "string"}
+        },
+        "required": ["job_id"]
+      }
+    },
+    {
+      "name": "list_material_variants",
+      "description": "List a finalized asset's material variants for Desktop and Mobile from the files finalize wrote, without starting Godot. Reads <export_root>/<Category>/<Name>/nmg-variants.json (export_root defaults to <project>/game/assets) and returns rows of {name, material, desktop, mobile} sorted by material then name, where desktop and mobile are the res:// path of the variant's .tres material or null. An asset with no material variants returns []; a missing or invalid sidecar returns finalize.material_variants_failed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$"},
+          "collection": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$"},
+          "export_root": {"type": ["string", "null"]}
+        },
+        "required": ["category", "collection"]
+      }
+    }
+  ]
+}

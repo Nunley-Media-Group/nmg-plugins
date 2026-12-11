@@ -1,0 +1,30 @@
+{
+  "model-asset-reminder": {
+    "PreToolUse": [
+      {
+        "matcher": ".*execute_blender_code$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/model_asset_reminder.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "generate-audio-guard": {
+    "PreToolUse": [
+      {
+        "matcher": ".*creative_(generate_in_flow|generate_speech)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/generate_audio_guard.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

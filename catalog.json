@@ -1,0 +1,131 @@
+{
+  "name": "nmg-plugins",
+  "displayName": "Nunley Media Group Plugins",
+  "description": "Nunley Media Group plugins for structured software delivery",
+  "owner": {
+    "name": "Nunley Media Group"
+  },
+  "plugins": [
+    {
+      "name": "nmg-sdlc",
+      "displayName": "NMG SDLC",
+      "description": "Harness-agnostic freeflow software delivery: well-defined GitHub issues, tiered runtime verification, inspected visual/log evidence, fresh-context review, and label-driven versioning.",
+      "version": "6.0.0",
+      "category": "productivity",
+      "keywords": [
+        "sdlc",
+        "bdd",
+        "github",
+        "verification",
+        "review"
+      ],
+      "harnesses": [
+        "claude",
+        "antigravity",
+        "codex"
+      ],
+      "syncMode": "snapshot",
+      "upstream": {
+        "url": "https://github.com/Nunley-Media-Group/nmg-sdlc.git",
+        "ref": "main",
+        "sha": "5a8b87ad48afb7599c3c692e2aafaa596660fc15"
+      },
+      "include": [
+        "VERSION",
+        "LICENSE",
+        "README.md",
+        "plugin.json",
+        ".claude-plugin/plugin.json",
+        ".codex-plugin/plugin.json",
+        "assets",
+        "rules",
+        "skills",
+        "scripts"
+      ],
+      "exclude": [
+        "scripts/__tests__"
+      ]
+    },
+    {
+      "name": "nmg-game-dev",
+      "displayName": "NMG Game Dev",
+      "description": "Blender-first, Godot-shipped content pipeline for NMG games: skills, MCP servers, a Blender add-on and a Godot add-on, through export, signing and shipping.",
+      "version": "0.41.0",
+      "category": "development",
+      "keywords": [
+        "game-dev",
+        "blender",
+        "godot",
+        "mcp",
+        "assets"
+      ],
+      "harnesses": [
+        "claude",
+        "antigravity",
+        "codex"
+      ],
+      "syncMode": "snapshot",
+      "upstream": {
+        "url": "https://github.com/Nunley-Media-Group/nmg-game-dev.git",
+        "ref": "main",
+        "sha": "f82956cc27974c0f5980a1d3fce2c2500ac605b1"
+      },
+      "include": [
+        "VERSION",
+        "README.md",
+        "plugin.json",
+        ".claude-plugin/plugin.json",
+        ".codex-plugin/plugin.json",
+        ".mcp.json",
+        "mcp_config.json",
+        "hooks.json",
+        "pyproject.toml",
+        "uv.lock",
+        "assets",
+        "rules",
+        "hooks",
+        "mcp-servers",
+        "plugins",
+        "skills",
+        "scripts",
+        "templates",
+        "docs",
+        "src"
+      ],
+      "exclude": [
+        "tests",
+        "specs",
+        "**/.venv",
+        "**/node_modules",
+        "**/__pycache__",
+        "**/.pytest_cache",
+        "**/.mypy_cache",
+        "**/.ruff_cache",
+        "**/.cache",
+        ".nmg-sdlc"
+      ]
+    },
+    {
+      "name": "nmg-router",
+      "displayName": "NMG Router",
+      "description": "Puts non-Claude models into Claude Code's /model picker through the user's own provider logins, with an Anthropic guard on every routed request.",
+      "version": "0.14.3",
+      "category": "productivity",
+      "keywords": [
+        "router",
+        "models",
+        "providers",
+        "model-picker"
+      ],
+      "harnesses": [
+        "claude"
+      ],
+      "syncMode": "pointer",
+      "upstream": {
+        "url": "https://github.com/Nunley-Media-Group/nmg-router.git",
+        "ref": "main",
+        "sha": "f586e9730d2ba6574dcf3c0aae0cad969cdb08d1"
+      }
+    }
+  ]
+}

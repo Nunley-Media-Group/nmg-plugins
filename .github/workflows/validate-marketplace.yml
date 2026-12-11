@@ -3,15 +3,23 @@ name: Validate Marketplace
 on:
   pull_request:
     paths:
+      - "catalog.json"
+      - "plugins.json"
       - ".claude-plugin/marketplace.json"
-      - "scripts/validate-marketplace.mjs"
+      - ".agents/plugins/marketplace.json"
+      - "plugins/**"
+      - "scripts/**"
       - ".github/workflows/validate-marketplace.yml"
   push:
     branches:
       - main
     paths:
+      - "catalog.json"
+      - "plugins.json"
       - ".claude-plugin/marketplace.json"
-      - "scripts/validate-marketplace.mjs"
+      - ".agents/plugins/marketplace.json"
+      - "plugins/**"
+      - "scripts/**"
       - ".github/workflows/validate-marketplace.yml"
   workflow_dispatch:
 
@@ -23,4 +31,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
       - run: node scripts/validate-marketplace.mjs
+      - run: node --test scripts/__tests__/*.test.mjs

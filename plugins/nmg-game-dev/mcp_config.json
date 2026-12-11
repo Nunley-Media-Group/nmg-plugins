@@ -1,0 +1,32 @@
+{
+  "mcpServers": {
+    "nmg-game-dev-blender": {
+      "command": "uvx",
+      "args": ["mcp-for-blender@latest"],
+      "env": {
+        "BLENDER_MCP_DISABLE_TELEMETRY": "1"
+      }
+    },
+    "nmg-game-dev-finalize": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "exec uv run --project \"$PLUGIN_ROOT/mcp-servers/finalize\" finalize-mcp"
+      ]
+    },
+    "nmg-game-dev-texture-gen": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "exec uv run --project \"$PLUGIN_ROOT/mcp-servers/texture-gen\" texture-gen-mcp"
+      ]
+    },
+    "nmg-game-dev-meshy": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "exec uv run --project \"$PLUGIN_ROOT/mcp-servers/meshy\" meshy-mcp"
+      ]
+    }
+  }
+}

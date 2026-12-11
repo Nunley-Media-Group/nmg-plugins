@@ -7,20 +7,38 @@
   "plugins": [
     {
       "name": "nmg-sdlc",
-      "description": "Spec-driven delivery for Claude Code: groomed issues, approved BDD specs, and automated implement/verify/deliver workers, in the terminal and in Projects threads.",
+      "description": "Harness-agnostic freeflow software delivery: well-defined GitHub issues, tiered runtime verification, inspected visual/log evidence, fresh-context review, and label-driven versioning.",
       "source": {
         "source": "url",
         "url": "https://github.com/Nunley-Media-Group/nmg-sdlc.git",
         "ref": "main",
-        "sha": "0cd5934d213aa36b95b7599155dd08b52ea9ff27"
+        "sha": "5a8b87ad48afb7599c3c692e2aafaa596660fc15"
       },
       "category": "productivity",
       "keywords": [
         "sdlc",
         "bdd",
-        "specs",
-        "herdr",
-        "github"
+        "github",
+        "verification",
+        "review"
+      ]
+    },
+    {
+      "name": "nmg-game-dev",
+      "description": "Blender-first, Godot-shipped content pipeline for NMG games: skills, MCP servers, a Blender add-on and a Godot add-on, through export, signing and shipping.",
+      "source": {
+        "source": "url",
+        "url": "https://github.com/Nunley-Media-Group/nmg-game-dev.git",
+        "ref": "main",
+        "sha": "f82956cc27974c0f5980a1d3fce2c2500ac605b1"
+      },
+      "category": "development",
+      "keywords": [
+        "game-dev",
+        "blender",
+        "godot",
+        "mcp",
+        "assets"
       ]
     },
     {
@@ -38,24 +56,6 @@
         "models",
         "providers",
         "model-picker"
-      ]
-    },
-    {
-      "name": "nmg-game-dev",
-      "description": "Blender-first, Godot-shipped content pipeline for NMG games: skills, MCP servers, a Blender add-on and a Godot add-on, through export, signing and shipping.",
-      "source": {
-        "source": "url",
-        "url": "https://github.com/Nunley-Media-Group/nmg-game-dev.git",
-        "ref": "main",
-        "sha": "da99e5b2aed2feaf63ad00c5be2616ecf4268888"
-      },
-      "category": "development",
-      "keywords": [
-        "game-dev",
-        "blender",
-        "unreal-engine",
-        "mcp",
-        "assets"
       ]
     }
   ]

@@ -1,62 +1,74 @@
 # nmg-plugins
 
-Claude Code plugin marketplace by Nunley Media Group.
+Multi-harness plugin marketplace by Nunley Media Group for **Claude Code**, **Google Antigravity**, and **OpenAI Codex**.
 
 ## Plugins
 
-| Plugin | Description | Source |
-|--------|-------------|--------|
-| `nmg-sdlc` | Spec-driven delivery for Claude Code: groomed issues, approved BDD specs, and automated implement/verify/deliver workers, in the terminal and in Projects threads. | [Nunley-Media-Group/nmg-sdlc](https://github.com/Nunley-Media-Group/nmg-sdlc) |
-| `nmg-router` | Puts non-Claude models into Claude Code's /model picker through the user's own provider logins, with an Anthropic guard on every routed request. | [Nunley-Media-Group/nmg-router](https://github.com/Nunley-Media-Group/nmg-router) |
-| `nmg-game-dev` | Blender-first, Godot-shipped content pipeline for NMG games: skills, MCP servers, a Blender add-on and a Godot add-on, through export, signing and shipping. | [Nunley-Media-Group/nmg-game-dev](https://github.com/Nunley-Media-Group/nmg-game-dev) |
+| Plugin | Description | Harnesses | Source |
+|--------|-------------|-----------|--------|
+| `nmg-sdlc` | Harness-agnostic freeflow software delivery: well-defined GitHub issues, tiered runtime verification, inspected visual/log evidence, fresh-context review, and label-driven versioning. | Claude Code, Antigravity, Codex | [Nunley-Media-Group/nmg-sdlc](https://github.com/Nunley-Media-Group/nmg-sdlc) |
+| `nmg-game-dev` | Blender-first, Godot-shipped content pipeline for NMG games: skills, MCP servers, a Blender add-on and a Godot add-on, through export, signing and shipping. | Claude Code, Antigravity, Codex | [Nunley-Media-Group/nmg-game-dev](https://github.com/Nunley-Media-Group/nmg-game-dev) |
+| `nmg-router` | Puts non-Claude models into Claude Code's /model picker through the user's own provider logins, with an Anthropic guard on every routed request. | Claude Code | [Nunley-Media-Group/nmg-router](https://github.com/Nunley-Media-Group/nmg-router) |
 
 ## Installation
 
-**From your claude.ai account (recommended).** Add the `Nunley-Media-Group/nmg-plugins` marketplace at claude.ai/customize/plugins, enable the plugins you want, and turn on **Sync automatically**. Claude Code CLI and Desktop sessions signed in to that account, cloud sessions and Projects threads then load the account's copy, and each release reaches it within seconds (see [Releases](#releases)). Cloud sessions and Projects threads load plugins only this way.
+### Claude Code
 
-**Locally.** Add the marketplace, then install the plugins you want. In Claude Code:
+**From your claude.ai account (recommended).** Add `Nunley-Media-Group/nmg-plugins` at claude.ai/customize/plugins, enable the plugins you want, and turn on **Sync automatically**. Cloud sessions, Projects threads, Desktop, and CLI sessions load plugins automatically and sync within ~13 seconds on each release.
 
-```text
-/plugin marketplace add Nunley-Media-Group/nmg-plugins
-/plugin install nmg-sdlc@nmg-plugins
-/plugin install nmg-router@nmg-plugins
-/plugin install nmg-game-dev@nmg-plugins
-```
-
-Or from a shell:
+**Locally:**
 
 ```bash
 claude plugin marketplace add Nunley-Media-Group/nmg-plugins
 claude plugin install nmg-sdlc@nmg-plugins
-claude plugin install nmg-router@nmg-plugins
 claude plugin install nmg-game-dev@nmg-plugins
+claude plugin install nmg-router@nmg-plugins
 ```
 
-Each entry tracks its plugin repository's `main` branch. For private repositories, make sure your Git credentials can read both this repository and the plugin repositories. Enable a plugin either from the account or locally, not both, so a session loads one version.
-
-## Updating
-
-An account install updates itself. For a local install:
+### OpenAI Codex
 
 ```bash
-claude plugin marketplace update nmg-plugins
-claude plugin update nmg-sdlc@nmg-plugins
-claude plugin update nmg-router@nmg-plugins
-claude plugin update nmg-game-dev@nmg-plugins
+codex plugin marketplace add Nunley-Media-Group/nmg-plugins
+codex plugin add nmg-sdlc@nmg-plugins
+codex plugin add nmg-game-dev@nmg-plugins
 ```
 
-A session loads its plugins when it starts, so open a new session after an update.
+### Google Antigravity
 
-## Releases
+Antigravity's built-in Marketplace does not take third-party catalog URLs, so register a local clone of `nmg-plugins` via `plugins.json` or install individual plugins directly:
 
-A plugin's version is the one in its own `.claude-plugin/plugin.json` on `main`, so a release needs no manual change here. Each entry tracks its plugin repository's `main`, and CI pins the commit of the plugin's latest release:
+**Option 1 — Load the marketplace via `plugins.json` (global or per-workspace):**
 
-1. Every push to a plugin repository's `main` dispatches `<plugin>-main-updated` with its version and commit.
-2. When the version changed, `record-plugin-release.yml` records it in `releases.json` and pins the commit on the plugin's entry.
-3. The record lands as a `release-record/*` pull request that the owner of the `NMG_PLUGINS_PUSH_TOKEN` secret opens and merges at once. claude.ai's automatic sync reacts to that merged pull request (it did not react to direct pushes), so accounts sync the release within seconds.
+Add `~/.gemini/config/plugins.json` (global) or `<project>/.agents/plugins.json` (workspace):
 
-Without that secret, or if the pull request cannot be opened or merged, the record is pushed directly and an account picks it up only on a manual resync.
+```json
+{
+  "entries": [
+    {
+      "path": "/path/to/nmg-plugins/plugins"
+    }
+  ]
+}
+```
 
-## Documentation
+Use `"include_only": ["nmg-sdlc"]` or `"exclude": ["nmg-game-dev"]` if you only want specific plugins active in non-game workspaces, or toggle plugins in **Customizations > Installed**. Updating is then just `git pull` inside `nmg-plugins`.
 
-Each plugin's full docs live in its own repository. This repository stays thin and only publishes the Claude Code marketplace index.
+**Option 2 — Install individual plugins via Antigravity CLI / TUI:**
+
+```bash
+agy plugin install https://github.com/Nunley-Media-Group/nmg-sdlc
+agy plugin install https://github.com/Nunley-Media-Group/nmg-game-dev
+```
+
+Or in a session TUI from a local clone: `/plugin install /path/to/nmg-plugins/plugins/nmg-sdlc`.
+
+## Releases & Validation
+
+`catalog.json` drives all three harness manifests (`plugins.json`, `.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`) and local snapshots under `plugins/<name>/`.
+
+```bash
+node scripts/validate-marketplace.mjs
+node --test scripts/__tests__/*.test.mjs
+```
+
+When an upstream plugin releases to `main`, `record-plugin-release.yml` updates its snapshot in `plugins/<name>/` (when `syncMode` is `snapshot`), regenerates all catalogs, updates `releases.json` + pinned commit SHAs, and lands the change via a `release-record/*` PR squash-merged with `NMG_PLUGINS_PUSH_TOKEN` so `claude.ai` auto-syncs within seconds.

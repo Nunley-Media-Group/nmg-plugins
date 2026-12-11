@@ -1,0 +1,16 @@
+{
+  "name": "nmg-sdlc",
+  "displayName": "NMG SDLC",
+  "version": "6.0.0",
+  "description": "Harness-agnostic freeflow software delivery: crisp GitHub issues, tiered runtime verification, inspected visual/log evidence, fresh-context review, and label-driven versioning.",
+  "author": {
+    "name": "Nunley Media Group"
+  },
+  "repository": "https://github.com/Nunley-Media-Group/nmg-sdlc",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Deliver all open issues for the next feature using sdlc-deliver",
+    "Draft a well-scoped GitHub issue with Given/When/Then acceptance criteria",
+    "Upgrade or onboard this repository to the lightweight v6 AGENTS.md + REVIEW.md layout"
+  ]
+}

@@ -1,15 +1,15 @@
 name: Record Plugin Release
 
-# claude.ai organization sync re-reads this marketplace only when its default branch receives a push. Entries track
-# each plugin repo's main with no pin, so a plugin release changes nothing here by itself and never reaches claude.ai.
-# Each plugin repo dispatches `<plugin>-main-updated` on every push to its main (with its repository secret
-# NMG_PLUGINS_DISPATCH_TOKEN). When the version changed, it records it in releases.json, pins the release commit on the plugin's marketplace
-# entry, and pushes. The catalog change starts the sync. The version still comes from the plugin's own plugin.json.
+# claude.ai organization sync reacts to merged pull requests on main within ~13 seconds (direct pushes
+# and bot pushes do not start automatic sync). Every upstream plugin repo dispatches `<plugin>-main-updated`
+# on pushes to main with NMG_PLUGINS_DISPATCH_TOKEN.
 #
-# claude.ai's "Sync automatically" ignored every push made with the workflow's GITHUB_TOKEN (github-actions[bot]):
-# on 2026-12-08 each PR merged by a person synced within about 13 seconds, and no bot push synced at all. So the
-# record is pushed, and authored, as the owner of NMG_PLUGINS_PUSH_TOKEN (a token with Contents read/write on this
-# repository) when that secret is set. Without it, the bot pushes as before and a manual Resync is needed.
+# When a release arrives:
+# 1. For snapshot plugins (harnesses including Codex or Antigravity), check out the upstream plugin
+#    repo at the release SHA/ref so runtime files are synced into plugins/<plugin>/.
+# 2. Record the release in releases.json & catalog.json, regenerate .claude-plugin/marketplace.json,
+#    .agents/plugins/marketplace.json, and plugins.json, and run validate-marketplace.mjs.
+# 3. Open and squash-merge a release-record/* PR as the owner of NMG_PLUGINS_PUSH_TOKEN.
 
 on:
   repository_dispatch:
@@ -51,14 +51,51 @@ jobs:
           ref: main
           token: ${{ secrets.NMG_PLUGINS_PUSH_TOKEN || github.token }}
 
-      - name: Update releases.json
-        id: record
+      - name: Resolve plugin metadata
+        id: meta
         env:
           EVENT_TYPE: ${{ github.event.action }}
           PLUGIN_INPUT: ${{ inputs.plugin }}
           VERSION: ${{ github.event.client_payload.version || inputs.version }}
           SHA: ${{ github.event.client_payload.sha || inputs.sha }}
-        run: node scripts/record-plugin-release.mjs
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import { pluginFor } from "./scripts/record-plugin-release.mjs";
+            const plugin = pluginFor({ eventType: process.env.EVENT_TYPE, pluginInput: process.env.PLUGIN_INPUT });
+            const catalog = JSON.parse(fs.readFileSync("catalog.json", "utf8"));
+            const entry = catalog.plugins.find((p) => p.name === plugin);
+            if (!entry) throw new Error("Unknown plugin: " + plugin);
+            const repo = entry.upstream.url.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "");
+            const lines = [
+              `plugin=${plugin}`,
+              `repo=${repo}`,
+              `sync_mode=${entry.syncMode}`,
+              `ref=${process.env.SHA || entry.upstream.ref || "main"}`,
+            ];
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, lines.join("\n") + "\n");
+          '
+
+      - name: Check out upstream snapshot source
+        if: steps.meta.outputs.sync_mode == 'snapshot'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.meta.outputs.repo }}
+          ref: ${{ steps.meta.outputs.ref }}
+          path: _upstream
+          token: ${{ secrets.NMG_PLUGINS_DISPATCH_TOKEN || secrets.NMG_PLUGINS_PUSH_TOKEN || github.token }}
+
+      - name: Update catalog, snapshot, releases.json, and harness manifests
+        id: record
+        env:
+          EVENT_TYPE: ${{ github.event.action }}
+          PLUGIN_INPUT: ${{ steps.meta.outputs.plugin }}
+          VERSION: ${{ github.event.client_payload.version || inputs.version }}
+          SHA: ${{ github.event.client_payload.sha || inputs.sha }}
+          PLUGIN_SOURCE_DIR: ${{ steps.meta.outputs.sync_mode == 'snapshot' && '_upstream' || '' }}
+        run: |
+          node scripts/record-plugin-release.mjs
+          rm -rf _upstream
 
       - name: Push the record
         if: steps.record.outputs.changed == 'true'
@@ -76,12 +113,9 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           fi
-          git add releases.json .claude-plugin/marketplace.json
+          git add catalog.json releases.json plugins.json .claude-plugin/marketplace.json .agents/plugins/marketplace.json plugins/
           node scripts/validate-marketplace.mjs
           git commit -m "chore: record ${SUMMARY}"
-          # A direct push as the token owner did not start a claude.ai sync either (2026-12-08 22:23:55, no refresh);
-          # every sync seen followed a merged pull request. So, with the push token, the record lands as a PR that the
-          # token owner opens and squash-merges at once. A failure there falls back to the direct push below.
           if [ -n "${PUSH_TOKEN:-}" ]; then
             branch="release-record/${SUMMARY// /-}-${GITHUB_RUN_ID}"
             if git push origin "HEAD:refs/heads/${branch}"; then

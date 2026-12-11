@@ -1,0 +1,27 @@
+{
+  "mcpServers": {
+    "blender": {
+      "command": "uvx",
+      "args": ["mcp-for-blender@latest"],
+      "env": {
+        "BLENDER_MCP_DISABLE_TELEMETRY": "1"
+      },
+      "description": "Blender MCP — ahujasid/blender-mcp, published as mcp-for-blender; always the latest release"
+    },
+    "finalize": {
+      "command": "uv",
+      "args": ["run", "--project", "${CLAUDE_PLUGIN_ROOT}/mcp-servers/finalize", "finalize-mcp"],
+      "description": "finalize MCP — finalize an authored Blender asset into Desktop and Mobile Godot assets (#69)"
+    },
+    "texture-gen": {
+      "command": "uv",
+      "args": ["run", "--project", "${CLAUDE_PLUGIN_ROOT}/mcp-servers/texture-gen", "texture-gen-mcp"],
+      "description": "texture-gen MCP — local seamless textures and 2D game art (icons, UI art, paintings) with the two pinned mflux models (#7, #253)"
+    },
+    "meshy": {
+      "command": "uv",
+      "args": ["run", "--project", "${CLAUDE_PLUGIN_ROOT}/mcp-servers/meshy", "meshy-mcp"],
+      "description": "meshy MCP — optional Meshy model generation and retexturing (#98); reads its key from the project .env"
+    }
+  }
+}
