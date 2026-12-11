@@ -1,8 +1,8 @@
 ---
 name: convert-to-godot
-description: Convert an Unreal-based consumer project to Godot 4 in one command: onboard game/, re-finalize every asset from its Blender source, import the audio, re-scaffold the design backlog, swap the Unreal hooks, and delete the Unreal files only after everything converts.
+description: "Convert an Unreal-based consumer project to Godot 4 in one command: onboard game/, re-finalize every asset from its Blender source, import the audio, re-scaffold the design backlog, swap the Unreal hooks, and delete the Unreal files only after everything converts."
 required_mcp: []
-required_env: [PLUGIN_ROOT?, CLAUDE_PLUGIN_ROOT?, PROJECT_DIR?, CLAUDE_PROJECT_DIR?, GODOT_BIN?, BLENDER_APP?, BLENDER_BIN?, FFMPEG_BIN?, TEXTURE_GEN_MODELS_DIR, BLENDER_EXTENSIONS_DIR?]
+required_env: ["PLUGIN_ROOT?", "CLAUDE_PLUGIN_ROOT?", "PROJECT_DIR?", "CLAUDE_PROJECT_DIR?", "GODOT_BIN?", "BLENDER_APP?", "BLENDER_BIN?", "FFMPEG_BIN?", "TEXTURE_GEN_MODELS_DIR", "BLENDER_EXTENSIONS_DIR?"]
 unattended_safe: false
 ---
 

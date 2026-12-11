@@ -1,8 +1,8 @@
 ---
 name: onboard-consumer
-description: Onboard a game project to nmg-game-dev: the Godot project in game/ with the nmg_game_dev add-on and export presets, the Blender start script and hook, the Blender add-on, local texture models, and the contracts. Idempotent; re-runs report drift.
+description: "Onboard a game project to nmg-game-dev: the Godot project in game/ with the nmg_game_dev add-on and export presets, the Blender start script and hook, the Blender add-on, local texture models, and the contracts. Idempotent; re-runs report drift."
 required_mcp: []
-required_env: [PLUGIN_ROOT?, CLAUDE_PLUGIN_ROOT?, PROJECT_DIR?, CLAUDE_PROJECT_DIR?, TEXTURE_GEN_MODELS_DIR?, BLENDER_EXTENSIONS_DIR?, GODOT_BIN?, FFMPEG_BIN?, NMG_SDLC_AUTOPILOT?]
+required_env: ["PLUGIN_ROOT?", "CLAUDE_PLUGIN_ROOT?", "PROJECT_DIR?", "CLAUDE_PROJECT_DIR?", "TEXTURE_GEN_MODELS_DIR?", "BLENDER_EXTENSIONS_DIR?", "GODOT_BIN?", "FFMPEG_BIN?", "NMG_SDLC_AUTOPILOT?"]
 unattended_safe: true
 ---
 
