@@ -1,8 +1,8 @@
 {
   "nmg-game-dev": {
     "version": "0.40.0",
-    "recordedAt": "2026-12-08T21:29:29.977Z",
-    "sha": "da99e5b2aed2feaf63ad00c5be2616ecf4268888"
+    "recordedAt": "2026-12-11T19:07:56.031Z",
+    "sha": "c2e0a6c08798d1e0c845e7e6bee4bf869dfc1235"
   },
   "nmg-router": {
     "version": "0.14.3",
@@ -10,8 +10,8 @@
     "sha": "f586e9730d2ba6574dcf3c0aae0cad969cdb08d1"
   },
   "nmg-sdlc": {
-    "version": "5.0.0",
-    "recordedAt": "2026-12-09T21:29:31.000Z",
-    "sha": "0cd5934d213aa36b95b7599155dd08b52ea9ff27"
+    "version": "6.0.0",
+    "recordedAt": "2026-12-11T19:07:55.604Z",
+    "sha": "5a8b87ad48afb7599c3c692e2aafaa596660fc15"
   }
 }

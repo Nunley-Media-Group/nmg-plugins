@@ -1,0 +1,16 @@
+{
+  "name": "nmg-game-dev",
+  "displayName": "NMG Game Dev",
+  "version": "0.40.0",
+  "description": "Blender-first, Godot-shipped content pipeline for NMG games: skills, MCP servers, Blender add-on, Godot add-on, export, signing, and shipping.",
+  "author": {
+    "name": "Nunley Media Group"
+  },
+  "repository": "https://github.com/Nunley-Media-Group/nmg-game-dev",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Onboard this game project with nmg-game-dev and verify Godot and Blender tools",
+    "Model a game-ready prop in Blender and finalize it into Desktop and Mobile Godot assets",
+    "Sync design docs in docs/design/ and scaffold the Godot levels, missions, and systems"
+  ]
+}

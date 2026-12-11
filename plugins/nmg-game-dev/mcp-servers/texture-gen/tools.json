@@ -1,0 +1,84 @@
+{
+  "server": "texture-gen",
+  "tools": [
+    {
+      "name": "generate_textures",
+      "description": "Start a background texture job and return its job_id at once. A job that starts while another runs waits in a queue and runs after it. Pass prompt (with backend, seeds, resolution, name, maps, ao) for one texture, or requests for a batch: a list of request objects with the same fields, run as one job that loads each model once. Pass one or the other, not both. backend is z-image-turbo, flux2-klein-4b, or both. Poll get_texture_job(job_id) for progress and the PNG paths. If the mflux or mlx module is missing, the job is refused with texture.dependencies_missing; run texture generation from the plugin root.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {"type": ["string", "null"]},
+          "backend": {"type": "string", "enum": ["z-image-turbo", "flux2-klein-4b", "both"], "default": "flux2-klein-4b"},
+          "seeds": {"type": ["array", "null"], "items": {"type": "integer"}},
+          "resolution": {"type": "integer", "default": 1024},
+          "name": {"type": ["string", "null"]},
+          "maps": {"type": ["string", "null"], "enum": ["fabric", "wood", "stone", "plastic", "metal", null]},
+          "ao": {"type": "boolean", "default": false},
+          "requests": {
+            "type": ["array", "null"],
+            "items": {"type": "object"},
+            "description": "A batch: one request object per texture, with the fields above (prompt, backend, seeds, resolution, name, maps, ao, style_suffix). Use instead of prompt."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_texture_job",
+      "description": "Return a texture job's state: queued, running (completed/total), succeeded (with PNG paths and timings), or failed (with code, message, and remediation).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {"type": "string"}
+        },
+        "required": ["job_id"]
+      }
+    },
+    {
+      "name": "texture_backends",
+      "description": "Report each texture backend as available, not_installed, unsupported_platform, insufficient_memory, or dependencies_missing (the mflux or mlx module is not installed; run from the plugin root).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "texture_contact_sheet",
+      "description": "Rebuild the contact sheet (contact_sheet_NNN.png) at the output root from every texture set, with each albedo tiled 2x2 under its set name, backend, and seed. Returns pages, cells, and skipped albedos, or texture.no_texture_sets when the root holds no sets. Needs no texture model.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "generate_art",
+      "description": "Start a background art job for 2D game art (icon, ui, or painting) and return its job_id at once. Each take is written untiled to SourceArt/Art/raw/<kind>/<name>-<seed>.png, with a prompt that adds the project style from SourceArt/Art/style.json when present. Seeds that already have a take are skipped. Icons and UI art are square; a painting takes aspect 16:9 (default), 3:2, or 1:1. Poll get_texture_job(job_id) for progress and the take paths.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {"type": "string", "enum": ["icon", "ui", "painting"]},
+          "name": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$"},
+          "prompt": {"type": "string"},
+          "seeds": {"type": ["array", "null"], "items": {"type": "integer"}},
+          "backend": {"type": "string", "enum": ["z-image-turbo", "flux2-klein-4b"], "default": "flux2-klein-4b"},
+          "aspect": {"type": ["string", "null"], "enum": ["16:9", "3:2", "1:1", null]},
+          "resolution": {"type": "integer", "default": 1024}
+        },
+        "required": ["kind", "name", "prompt"]
+      }
+    },
+    {
+      "name": "finish_art",
+      "description": "Finish the picked take of a generated art image into game files. icon writes game/assets/UI/Icons/<name>.png (512 px) and <name>_small.png (64 px) from a flat background, with transparent corners; ui writes game/assets/UI/Panels/<name>.png (1024 px); painting writes game/assets/UI/Paintings/<name>.png at width (default 1920) with no alpha. Returns the files written, or art.take_not_found, art.background_not_flat, or art.subject_cropped with nothing written.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {"type": "string", "enum": ["icon", "ui", "painting"]},
+          "name": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$"},
+          "pick": {"type": "integer"},
+          "width": {"type": ["integer", "null"]}
+        },
+        "required": ["kind", "name", "pick"]
+      }
+    }
+  ]
+}

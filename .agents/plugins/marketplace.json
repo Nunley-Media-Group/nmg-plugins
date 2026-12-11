@@ -1,0 +1,32 @@
+{
+  "name": "nmg-plugins",
+  "interface": {
+    "displayName": "Nunley Media Group Plugins"
+  },
+  "plugins": [
+    {
+      "name": "nmg-sdlc",
+      "source": {
+        "source": "local",
+        "path": "./plugins/nmg-sdlc"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "nmg-game-dev",
+      "source": {
+        "source": "local",
+        "path": "./plugins/nmg-game-dev"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Development"
+    }
+  ]
+}
