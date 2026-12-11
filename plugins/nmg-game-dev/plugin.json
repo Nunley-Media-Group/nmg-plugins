@@ -1,7 +1,7 @@
 {
   "name": "nmg-game-dev",
   "displayName": "NMG Game Dev",
-  "version": "0.41.0",
+  "version": "0.41.1",
   "description": "Blender-first, Godot-shipped content pipeline for NMG games: skills, MCP servers, Blender add-on, Godot add-on, export, signing, and shipping.",
   "author": {
     "name": "Nunley Media Group"

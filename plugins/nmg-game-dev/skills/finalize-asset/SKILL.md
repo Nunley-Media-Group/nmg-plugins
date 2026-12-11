@@ -2,7 +2,7 @@
 name: finalize-asset
 description: Finalize a collection you authored in Blender into Desktop and Mobile variants imported into Godot
 required_mcp: [blender, finalize]
-required_env: [BLENDER_BIN?, BLENDER_APP?, GODOT_BIN?, NMG_GAME_DEV_CACHE_DIR?]
+required_env: ["BLENDER_BIN?", "BLENDER_APP?", "GODOT_BIN?", "NMG_GAME_DEV_CACHE_DIR?"]
 unattended_safe: true
 ---
 
