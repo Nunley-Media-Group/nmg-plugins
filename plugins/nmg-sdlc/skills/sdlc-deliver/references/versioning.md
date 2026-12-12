@@ -3,6 +3,17 @@
 When the target repository has a root `VERSION` file, `sdlc-deliver` manages versioning
 automatically through `<plugin-root>/scripts/bump-version.mjs` (no manual guessing).
 
+## Versioning & Onboarding Conflict Preflight
+
+Before starting implementation on a repository with a root `VERSION` file, check for
+onboarding drift or conflicting repo rules:
+- `AGENTS.md` is missing a `## Versioning` mirror table;
+- `AGENTS.md` explicitly forbids PR version bumps (e.g., an unmigrated `changes/*.md` fragment rule); or
+- A shadowing repo-local delivery skill exists (such as `.agents/skills/deliver/`).
+
+If any of these conditions hold, **pause and ask the user** whether to run `/sdlc-onboard`
+first or intentionally skip bumping for this PR — never silently skip `bump-version.mjs`.
+
 ## Bump Matrix
 
 | Issue Label | Bump | Notes |
@@ -27,14 +38,22 @@ Markdown table in the repository's root `AGENTS.md`:
 | --- | --- |
 | `package.json` | `version` |
 | `pyproject.toml` | `project.version` |
+| `mobile/pubspec.yaml` | `version` |
+| `deploy/helm/app/Chart.yaml` | `appVersion` |
 ```
 
 Supported field locators:
 - **JSON** (`.json`): dot-separated property path (`version`, `tool.release.version`).
 - **TOML / INI / CFG** (`.toml`, `.cfg`, `.ini`): `section.key` or `key` (`project.version`, `plugin.version`).
+- **YAML** (`.yaml`, `.yml`): anchored `key:` line (`version`, `appVersion`), preserving quotes, optional Flutter `+<digits>` build numbers (e.g. `0.72.0+20`), and inline comments, with strict version-boundary checks.
 - **Other text**: unique line containing the field name and current version.
 
 Every declared mirror must match `VERSION` before bumping and is updated atomically.
+If `AGENTS.md` has no `## Versioning` table and a bounded scan finds standard manifests
+(`package.json`, `*/package.json`, `pubspec.yaml`, `*/pubspec.yaml`, `pyproject.toml`, or
+`**/Chart.yaml`) matching `VERSION`, `bump-version.mjs` exits `1` with `undeclared_mirrors`
+and modifies no files. Declare the mirrors in `AGENTS.md`, or pass `--allow-no-mirrors` only
+when intentionally bumping `VERSION` and `CHANGELOG.md` alone.
 
 ## CHANGELOG Rolling
 

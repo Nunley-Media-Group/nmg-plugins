@@ -27,6 +27,12 @@ Resolve scripts relative to this plugin root (`<plugin-root>` = parent of `skill
   (derive `owner/repo` from `git remote get-url origin`; avoid GraphQL/`gh issue view`).
 - Read the repo's `AGENTS.md` (plus scoped subdir `AGENTS.md` in touched areas),
   `REVIEW.md`, and optional `steering/test-selection.md`.
+- **Versioning & onboarding conflict preflight**: If a root `VERSION` file exists,
+  check whether `AGENTS.md` lacks a `## Versioning` table, explicitly forbids PR
+  version bumps (e.g. legacy `changes/*.md` fragment workflows), or a shadowing
+  repo-local delivery skill (such as `.agents/skills/deliver/`) exists. If any
+  conflict is detected, pause and ask the user whether to run `/sdlc-onboard` first
+  or intentionally skip bumping for this PR — never silently skip `bump-version.mjs`.
 
 ## 2. Harness-Aware Orchestration & Cost Control
 
@@ -66,6 +72,7 @@ against the issue's ACs and repo `REVIEW.md`. Fix valid findings and re-run affe
    Run `node "<plugin-root>/scripts/bump-version.mjs" --project . --issue <N> --label <labels> --title "<title>"`.
    - `bug` → `patch`; `enhancement` or unmatched → `minor`; `major` only when explicitly authorized.
    - Fails closed if `BREAKING` appears without explicit major authorization.
+   - Fails closed with `undeclared_mirrors` if `AGENTS.md` lacks `## Versioning` while standard manifests match `VERSION` (pass `--allow-no-mirrors` only when intentionally bumping `VERSION` alone).
 2. **Open PR**: Use [pr-template.md](references/pr-template.md) (`Closes #N` + `AC → Concrete Evidence` table + Tier 1/2/3 results).
 3. **CI & Merge Policy**:
    - **Always auto-merge** once Tier 1 + applicable Tier 2 + fresh-context review + required CI checks are green.

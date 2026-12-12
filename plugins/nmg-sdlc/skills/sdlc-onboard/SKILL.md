@@ -16,9 +16,13 @@ v3/v4/v5 repository cleanly without losing active backlog context.
 ## Mode Detection
 
 Inspect the repository root first:
-- **Legacy `nmg-sdlc` detected** if any of `steering/manifest.json`, `specs/`,
-  `CLAUDE.md`, `.nmg-sdlc/`, or `.github/workflows/nmg-sdlc-contribution-gate.yml`
-  exist → follow **Upgrade Flow** and [upgrade-checklist.md](references/upgrade-checklist.md).
+- **Legacy `nmg-sdlc` or partial-migration drift detected** if ANY of the following exist:
+  - Legacy v3–v5 markers: `steering/manifest.json`, `specs/`, `CLAUDE.md`, `.nmg-sdlc/`, or
+    `.github/workflows/nmg-sdlc-contribution-gate.yml`
+  - Partial-migration / conflict markers: `changes/`, `changelog.d/`, repo-local
+    `scripts/bump-version.*`, `.agents/skills/deliver/`, or a root `VERSION` file without a
+    `## Versioning` table in `AGENTS.md`
+  → follow **Upgrade & Conflict Cleanup Flow** and [upgrade-checklist.md](references/upgrade-checklist.md).
 - **Fresh / greenfield / brownfield repo** → follow **Onboard Flow**.
 
 ## Onboard Flow (New to `nmg-sdlc`)
@@ -34,25 +38,30 @@ Inspect the repository root first:
      only for repos with heavy E2E/device/integration suites.
 3. Verify the repo's existing tests pass, then report created/updated files.
 
-## Upgrade Flow (`Distill → Preserve → Clean`)
+## Upgrade & Conflict Cleanup Flow (`Distill → Preserve → Clean`)
 
 Execute all steps in [upgrade-checklist.md](references/upgrade-checklist.md):
 
 1. **Distill**: Extract non-obvious build/test commands, hard invariants, `## Versioning`
-   mirrors, and recurring defect classes from legacy `CLAUDE.md`, `steering/manifest.json`,
-   `steering/snippets/*`, and `steering/retrospective.md` into lean `AGENTS.md`
-   (≤ 150 lines) and `REVIEW.md` (≤ 120 lines), applying the 3-bucket anti-bloat filter.
-2. **Backfill open issues before deleting `specs/`**: Check open GitHub issues via
-   REST `gh api`. If an open issue has material ACs/constraints present only in
-   `specs/{N}-*/` and missing from the GitHub issue body, update the issue body
-   via REST `PATCH` first. (Closed issues' specs remain in Git history.)
-3. **Preserve non-SDLC skills**: Move any valuable project-specific skills from
-   `.claude/skills/` to `.agents/skills/` before cleaning `.claude/`.
-4. **Remove obsolete artifacts & CI gates**: Delete `CLAUDE.md`, `.claude/CLAUDE.md`
-   (warn if `CLAUDE.local.md` exists), `specs/`, legacy `steering/*`, `.nmg-sdlc/`,
-   obsolete SDLC meta-tests, `.github/workflows/nmg-sdlc-contribution-gate.yml`,
-   embedded gate jobs, `.github/ISSUE_TEMPLATE/nmg-sdlc-ready-issue.yml`, and
-   strip deleted `nmg-sdlc` required status checks from GitHub branch protection /
-   rulesets via REST `gh api`.
+   mirrors (for every manifest matching `VERSION`), and recurring defect classes from legacy
+   `CLAUDE.md`, `steering/manifest.json`, `steering/snippets/*`, and `steering/retrospective.md`
+   into lean `AGENTS.md` (≤ 150 lines) and `REVIEW.md` (≤ 120 lines), applying the 3-bucket
+   anti-bloat filter and removing conflicting PR-bump bans.
+2. **Backfill open issues & fold queued changelog fragments**: Check open GitHub issues via
+   REST `gh api` and append missing material ACs/constraints from `specs/{N}-*/` before
+   deleting `specs/`. Before deleting `changes/` or `changelog.d/`, fold all non-empty
+   queued fragment files into `CHANGELOG.md` (and sync `VERSION`/mirrors if appropriate).
+3. **Preserve & audit project-specific skills**: Move valuable project-specific skills from
+   `.claude/skills/` to `.agents/skills/`, and audit existing `.agents/skills/` to retire
+   shadowing delivery skills (e.g. `.agents/skills/deliver/`) and strip stale fragment-bump
+   steps from preserved skills (e.g. `release`).
+4. **Remove obsolete artifacts, duplicate tooling & CI gates**: Check repo tests/guards
+   referencing `specs/`, `changes/`, or `changelog.d/` before deleting those directories;
+   remove duplicate repo-local `scripts/bump-version.*` scripts/tests; delete `CLAUDE.md`,
+   `.claude/CLAUDE.md` (warn if `CLAUDE.local.md` exists), `specs/`, `changes/`,
+   `changelog.d/`, legacy `steering/*`, `.nmg-sdlc/`, obsolete SDLC meta-tests,
+   `.github/workflows/nmg-sdlc-contribution-gate.yml`, embedded gate jobs,
+   `.github/ISSUE_TEMPLATE/nmg-sdlc-ready-issue.yml`, and strip deleted `nmg-sdlc` required
+   status checks from GitHub branch protection / rulesets via REST `gh api`.
 5. **Verify**: Run the repo's fast Tier 1 build/lint/test suite to confirm the
    cleanup broke zero real tests.

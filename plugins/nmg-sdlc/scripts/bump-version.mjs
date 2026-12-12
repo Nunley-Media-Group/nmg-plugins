@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { isCliEntry } from './lib/github-rest.mjs';
@@ -180,12 +180,155 @@ function escapeRegExp(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function prepareMirrorUpdate(projectRoot, mirror, currentVersion, nextVersion) {
+function buildYamlFieldMatchers(key, currentVersion) {
+  const escapedKey = escapeRegExp(key);
+  const escapedVer = escapeRegExp(currentVersion);
+  return {
+    quotedRe: new RegExp(`^(\\s*${escapedKey}:\\s*)(["'])${escapedVer}(\\+\\d+)?\\2((?:\\s+#.*|\\s*))$`),
+    unquotedRe: new RegExp(`^(\\s*${escapedKey}:\\s*)${escapedVer}(\\+\\d+)?((?:\\s+#.*|\\s*))$`),
+  };
+}
+
+function replaceYamlFieldLine(line, matchers, nextVersion) {
+  const quoted = matchers.quotedRe.exec(line);
+  if (quoted) {
+    return `${quoted[1]}${quoted[2]}${nextVersion}${quoted[3] ?? ''}${quoted[2]}${quoted[4]}`;
+  }
+  const unquoted = matchers.unquotedRe.exec(line);
+  if (unquoted) {
+    return `${unquoted[1]}${nextVersion}${unquoted[2] ?? ''}${unquoted[3]}`;
+  }
+  return null;
+}
+
+function updateYamlField(content, field, currentVersion, nextVersion, fileLabel) {
+  const key = String(field ?? '').trim();
+  if (!key) {
+    throw new VersionBumpError(
+      'mirror_mismatch',
+      `Expected non-empty YAML field name for ${fileLabel}.`,
+    );
+  }
+  const lines = content.split(/\r?\n/);
+  const eol = content.includes('\r\n') ? '\r\n' : '\n';
+  const matchers = buildYamlFieldMatchers(key, currentVersion);
+  const matches = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const replacement = replaceYamlFieldLine(lines[i], matchers, nextVersion);
+    if (replacement !== null) {
+      matches.push({ index: i, replacement });
+    }
+  }
+
+  if (matches.length !== 1) {
+    throw new VersionBumpError(
+      'mirror_mismatch',
+      `Expected 1 matching YAML "${key}" with "${currentVersion}" in ${fileLabel}, found ${matches.length}.`,
+    );
+  }
+  lines[matches[0].index] = matches[0].replacement;
+  return lines.join(eol);
+}
+
+const IGNORED_SCAN_DIRS = new Set([
+  '.git',
+  'node_modules',
+  '.venv',
+  'build',
+  'dist',
+  '.dart_tool',
+  'vendor',
+  'target',
+]);
+const SHALLOW_MANIFEST_NAMES = new Set(['package.json', 'pubspec.yaml', 'pyproject.toml']);
+const MAX_CHART_SCAN_DEPTH = 8;
+
+function manifestMatchesVersion(fullPath, fileName, currentVersion) {
+  let raw;
+  try {
+    raw = readFileSync(fullPath, 'utf8');
+  } catch {
+    return false;
+  }
+
+  if (fileName === 'package.json') {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed?.version === currentVersion;
+    } catch {
+      return false;
+    }
+  }
+
+  if (fileName === 'pyproject.toml') {
+    const versionRe = new RegExp(`^[ \\t]*version[ \\t]*=[ \\t]*(["'])${escapeRegExp(currentVersion)}\\1[ \\t]*(?:#.*)?$`);
+    return raw.split(/\r?\n/).some((line) => versionRe.test(line));
+  }
+
+  if (fileName === 'pubspec.yaml') {
+    const matchers = buildYamlFieldMatchers('version', currentVersion);
+    return raw.split(/\r?\n/).some((line) => replaceYamlFieldLine(line, matchers, currentVersion) !== null);
+  }
+
+  if (fileName === 'Chart.yaml') {
+    const versionMatchers = buildYamlFieldMatchers('version', currentVersion);
+    const appVersionMatchers = buildYamlFieldMatchers('appVersion', currentVersion);
+    return raw.split(/\r?\n/).some(
+      (line) =>
+        replaceYamlFieldLine(line, versionMatchers, currentVersion) !== null ||
+        replaceYamlFieldLine(line, appVersionMatchers, currentVersion) !== null,
+    );
+  }
+
+  return false;
+}
+
+/**
+ * Scan bounded standard manifest locations for undeclared files matching currentVersion.
+ */
+export function findUndeclaredVersionMirrors(projectRoot, currentVersion) {
+  const root = path.resolve(projectRoot);
+  const found = [];
+
+  function walk(dir, depth) {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (IGNORED_SCAN_DIRS.has(entry.name)) continue;
+        if (depth < MAX_CHART_SCAN_DEPTH) {
+          walk(fullPath, depth + 1);
+        }
+        continue;
+      }
+      if (!entry.isFile()) continue;
+
+      const isShallow = depth <= 1 && SHALLOW_MANIFEST_NAMES.has(entry.name);
+      const isChart = entry.name === 'Chart.yaml';
+      if ((isShallow || isChart) && manifestMatchesVersion(fullPath, entry.name, currentVersion)) {
+        found.push(path.relative(root, fullPath).split(path.sep).join('/'));
+      }
+    }
+  }
+
+  walk(root, 0);
+  found.sort();
+  return found;
+}
+
+function prepareMirrorUpdate(projectRoot, mirror, currentVersion, nextVersion, stagedContents) {
   const fullPath = resolveSafePath(projectRoot, mirror.file);
   if (!existsSync(fullPath)) {
     throw new VersionBumpError('mirror_missing', `Declared version mirror missing: ${mirror.file}`);
   }
-  const raw = readFileSync(fullPath, 'utf8');
+  const raw = stagedContents?.has(fullPath) ? stagedContents.get(fullPath) : readFileSync(fullPath, 'utf8');
   const ext = path.extname(mirror.file).toLowerCase();
 
   if (ext === '.json') {
@@ -210,6 +353,13 @@ function prepareMirrorUpdate(projectRoot, mirror, currentVersion, nextVersion) {
     return {
       fullPath,
       content: updateTomlOrIniField(raw, mirror.field, currentVersion, nextVersion, mirror.file),
+    };
+  }
+
+  if (ext === '.yaml' || ext === '.yml') {
+    return {
+      fullPath,
+      content: updateYamlField(raw, mirror.field, currentVersion, nextVersion, mirror.file),
     };
   }
 
@@ -263,6 +413,7 @@ export function bumpProjectVersion({
   issueBody = '',
   major = false,
   dryRun = false,
+  allowNoMirrors = false,
   now = () => new Date(),
 } = {}) {
   const versionPath = path.join(projectRoot, 'VERSION');
@@ -276,7 +427,20 @@ export function bumpProjectVersion({
   const agentsPath = path.join(projectRoot, 'AGENTS.md');
   const agentsText = existsSync(agentsPath) ? readFileSync(agentsPath, 'utf8') : '';
   const mirrors = parseVersioningMirrors(agentsText);
-  const updates = mirrors.map((mirror) => prepareMirrorUpdate(projectRoot, mirror, currentVersion, nextVersion));
+  if (mirrors.length === 0 && !allowNoMirrors) {
+    const detected = findUndeclaredVersionMirrors(projectRoot, currentVersion);
+    if (detected.length > 0) {
+      throw new VersionBumpError(
+        'undeclared_mirrors',
+        `No ## Versioning mirrors declared in AGENTS.md, but matching version ${currentVersion} was found in: ${detected.join(', ')}. Declare them in AGENTS.md ## Versioning or pass --allow-no-mirrors.`,
+      );
+    }
+  }
+  const stagedUpdates = new Map();
+  for (const mirror of mirrors) {
+    const update = prepareMirrorUpdate(projectRoot, mirror, currentVersion, nextVersion, stagedUpdates);
+    stagedUpdates.set(update.fullPath, update.content);
+  }
 
   const date = now().toISOString().slice(0, 10);
   const changelogPath = path.join(projectRoot, 'CHANGELOG.md');
@@ -290,18 +454,19 @@ export function bumpProjectVersion({
 
   if (!dryRun) {
     writeFileSync(versionPath, `${nextVersion}\n`);
-    for (const update of updates) {
-      writeFileSync(update.fullPath, update.content);
+    for (const [fullPath, content] of stagedUpdates) {
+      writeFileSync(fullPath, content);
     }
     writeFileSync(changelogPath, nextChangelog);
   }
 
+  const uniqueMirrorFiles = [...new Set(mirrors.map((mirror) => mirror.file))];
   return {
     ok: true,
     bump,
     previousVersion: currentVersion,
     version: nextVersion,
-    updatedFiles: ['VERSION', 'CHANGELOG.md', ...mirrors.map((mirror) => mirror.file)],
+    updatedFiles: ['VERSION', 'CHANGELOG.md', ...uniqueMirrorFiles],
     dryRun,
   };
 }
@@ -309,7 +474,7 @@ export function bumpProjectVersion({
 function usage() {
   return (
     'Usage: bump-version.mjs --project <dir> --issue <N> [--label <name>...] ' +
-    '[--title "<title>"] [--issue-body "<text-or-path>"] [--major] [--dry-run]\n'
+    '[--title "<title>"] [--issue-body "<text-or-path>"] [--major] [--dry-run] [--allow-no-mirrors]\n'
   );
 }
 
@@ -326,6 +491,7 @@ export function runCli(argv, { stdout = process.stdout, stderr = process.stderr,
         'issue-body': { type: 'string', default: '' },
         major: { type: 'boolean', default: false },
         'dry-run': { type: 'boolean', default: false },
+        'allow-no-mirrors': { type: 'boolean', default: false },
         help: { type: 'boolean', default: false },
       },
       strict: true,
@@ -359,6 +525,7 @@ export function runCli(argv, { stdout = process.stdout, stderr = process.stderr,
       issueBody,
       major: values.major,
       dryRun: values['dry-run'],
+      allowNoMirrors: values['allow-no-mirrors'],
       now,
     });
     stdout.write(`${JSON.stringify(result, null, 2)}\n`);
