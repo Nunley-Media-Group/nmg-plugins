@@ -1,6 +1,6 @@
 {
   "name": "nmg-sdlc",
-  "version": "6.0.0",
+  "version": "6.1.0",
   "description": "Harness-agnostic freeflow software delivery: crisp GitHub issues, tiered runtime verification, inspected visual/log evidence, fresh-context review, and label-driven versioning.",
   "author": {
     "name": "Nunley Media Group"
