@@ -38,3 +38,14 @@ Never blindly capture screenshots or recordings and move on:
 - Check runtime crash buffers and server logs after live runs (e.g., `adb logcat -d -b crash`,
   API/container logs, debug-vs-release entitlement parity) and confirm zero silent errors.
 - Record concrete evidence for every `AC1..ACk` tied to the current HEAD commit.
+
+## Stale Test Cleanup Sweep
+
+Before requesting review, sweep touched and adjacent test suites so tests stay aligned with
+the current implementation:
+- Update out-of-date unit/widget/BDD assertions and E2E robots/locators broken by behavior or
+  UI changes rather than skipping or weakening checks.
+- Delete orphaned BDD step files/definitions not invoked by any `.feature` scenario,
+  unreferenced test helpers/fixtures, skipped/dead tests, and tests targeting removed behavior
+  or deleted symbols.
+- Run or extend any repository dead-test/orphan-step scanner alongside Tier 1 checks.

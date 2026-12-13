@@ -56,7 +56,11 @@ See [verification-standards.md](references/verification-standards.md) for full d
      against the real running stack, simulator/emulator/head-unit, or browser. Never treat
      mocked unit tests alone as boundary proof.
    - **Tier 3 (only if requested or pre-release)**: Full multi-platform / full E2E suite.
-3. **Capture & Self-Inspect Evidence**: For UI, mobile, web, or head-unit changes, capture
+3. **Stale Test Cleanup Sweep**: Sweep unit, widget, BDD, and E2E/integration tests,
+   step definitions, helpers, and robots in touched and related areas — update out-of-date
+   assertions or locators to match current behavior, and delete orphaned BDD step files,
+   dead helpers, skipped/disabled tests, and tests for removed behavior.
+4. **Capture & Self-Inspect Evidence**: For UI, mobile, web, or head-unit changes, capture
    real screenshots and/or screen recordings and **actively inspect the images, video frames,
    and runtime/crash logs** before claiming done.
 

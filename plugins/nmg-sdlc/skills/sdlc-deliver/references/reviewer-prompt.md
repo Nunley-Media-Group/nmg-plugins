@@ -22,6 +22,9 @@ repository's `REVIEW.md` checklist.
    leaks, swallowed errors, or unrelated edits.
 5. **Versioning Hygiene**: If the repo uses root `VERSION`, verify `VERSION`, `CHANGELOG.md`,
    and all `AGENTS.md` `## Versioning` mirrors match and reflect the issue's bump kind.
+6. **Stale Test Hygiene**: Confirm out-of-date assertions/robots were updated rather than
+   skipped or weakened, and flag any orphaned BDD step files, unreferenced test helpers,
+   skipped/dead tests, or tests for removed behavior left behind by the diff.
 
 ## Output Format
 
