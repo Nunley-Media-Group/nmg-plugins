@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "builtins": true,
+  "hooks": {
+    "before:verify:tier1": [
+      {
+        "id": "tier1-lint-placeholder",
+        "type": "instruction",
+        "text": "Replace or add your fast repo-specific lint/typecheck/complexity commands here (and in pre-push) so Tier 1 and pre-push enforce them deterministically.",
+        "onFail": "warn"
+      }
+    ],
+    "before:review": [],
+    "after:version": [],
+    "pre-push": []
+  }
+}

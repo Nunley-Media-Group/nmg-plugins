@@ -1,0 +1,474 @@
+#!/usr/bin/env node
+
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { defaultRun, isCliEntry } from './lib/github-rest.mjs';
+import { runDiffHygiene } from './lib/diff-hygiene.mjs';
+import {
+  BUILTIN_HYGIENE_EVENTS,
+  CODE_OR_VERSION_GATED_EVENTS,
+  HookConfigError,
+  VALID_HOOK_EVENTS,
+  defaultHasBinary,
+  getChangedFiles,
+  getHeadSha,
+  getStampPath,
+  isDocsAndAssetsOnlyDiff,
+  isEventStampFresh,
+  isReviewStampValid,
+  loadHooksConfig,
+  matchesAnyPath,
+  normalizePlatform,
+  readStamp,
+  resolveBaseRef,
+  writeStamp,
+} from './lib/hooks-core.mjs';
+
+const MAX_SNIPPET_CHARS = 1000;
+
+function snippet(text) {
+  const raw = String(text ?? '').trim();
+  if (!raw) return '';
+  return raw.length > MAX_SNIPPET_CHARS ? `${raw.slice(0, MAX_SNIPPET_CHARS)}...` : raw;
+}
+
+function resolveHookBuckets(config, event) {
+  const hooksMap = config?.hooks ?? {};
+  if (event === 'verify:tier1') {
+    return [
+      ['before:verify:tier1', hooksMap['before:verify:tier1'] ?? []],
+      ['verify:tier1', hooksMap['verify:tier1'] ?? []],
+      ['after:verify:tier1', hooksMap['after:verify:tier1'] ?? []],
+    ];
+  }
+  if (event === 'verify:tier2') {
+    return [
+      ['before:verify:tier2', hooksMap['before:verify:tier2'] ?? []],
+      ['verify:tier2', hooksMap['verify:tier2'] ?? []],
+      ['after:verify:tier2', hooksMap['after:verify:tier2'] ?? []],
+    ];
+  }
+  return [[event, hooksMap[event] ?? []]];
+}
+
+function executeCommandHook(hook, hookEvent, { projectRoot, head, changedFiles, extraEnv, env, platform, run }) {
+  const normPlatform = normalizePlatform(platform);
+  const shell = normPlatform === 'win32' ? 'cmd' : 'sh';
+  const shellArgs = normPlatform === 'win32' ? ['/c', hook.command] : ['-c', hook.command];
+
+  const hookEnv = {
+    ...env,
+    ...extraEnv,
+    NMG_SDLC_HOOK_EVENT: hookEvent,
+    NMG_SDLC_PROJECT_ROOT: path.resolve(projectRoot),
+    NMG_SDLC_HEAD: head ?? '',
+    NMG_SDLC_CHANGED_FILES: changedFiles.join('\n'),
+  };
+
+  const res = run(shell, shellArgs, {
+    cwd: projectRoot,
+    env: hookEnv,
+    timeout: hook.timeoutSec * 1000,
+  });
+
+  const timedOut = Boolean(res?.error?.code === 'ETIMEDOUT' || res?.signal === 'SIGTERM');
+  const exitCode = res?.status ?? null;
+  if (!timedOut && exitCode === 0) {
+    return {
+      id: hook.id,
+      event: hookEvent,
+      type: 'command',
+      status: 'passed',
+      onFail: hook.onFail,
+      exitCode: 0,
+      stdoutSnippet: snippet(res?.stdout),
+    };
+  }
+
+  const failedStatus = hook.onFail === 'warn' ? 'warned' : 'failed';
+  return {
+    id: hook.id,
+    event: hookEvent,
+    type: 'command',
+    status: failedStatus,
+    onFail: hook.onFail,
+    reason: timedOut ? 'timeout' : 'command_failed',
+    exitCode,
+    timedOut,
+    stdoutSnippet: snippet(res?.stdout),
+    stderrSnippet: snippet(res?.stderr || res?.error?.message),
+    remediation: timedOut
+      ? `Command "${hook.command}" exceeded ${hook.timeoutSec}s timeout. Optimize or raise timeoutSec in .agents/sdlc-hooks.json.`
+      : `Fix the failure from "${hook.command}" (exit ${exitCode ?? 'unknown'}) and re-run hook "${hookEvent}".`,
+  };
+}
+
+export function runHooks({
+  projectRoot,
+  event,
+  baseRef: preferredBase = null,
+  run = defaultRun,
+  env = process.env,
+  platform = process.platform,
+  now = () => new Date(),
+  hasBinary = defaultHasBinary,
+  extraEnv = {},
+} = {}) {
+  if (!VALID_HOOK_EVENTS.has(event)) {
+    throw new HookConfigError('invalid_hook_event', `Unsupported hook event "${event}".`);
+  }
+
+  const resolvedRoot = path.resolve(projectRoot);
+  const config = loadHooksConfig(resolvedRoot);
+  const baseRef = resolveBaseRef(resolvedRoot, run, preferredBase);
+  const head = getHeadSha(resolvedRoot, run);
+  const changedFiles = getChangedFiles(resolvedRoot, run, baseRef);
+  const docsAndAssetsOnly = isDocsAndAssetsOnlyDiff(changedFiles);
+  const currentPlatform = normalizePlatform(platform);
+
+  const results = [];
+  const instructions = [];
+
+  // Built-in stack-agnostic diff hygiene runs FIRST on supported events
+  if (BUILTIN_HYGIENE_EVENTS.has(event)) {
+    if (docsAndAssetsOnly) {
+      results.push({
+        id: 'builtin:diff-hygiene',
+        event,
+        type: 'builtin',
+        status: 'skipped',
+        reason: 'docs_assets_only_bypass',
+        onFail: 'block',
+      });
+    } else {
+      const hygiene = runDiffHygiene({
+        projectRoot: resolvedRoot,
+        baseRef,
+        builtinsConfig: config?.builtins ?? true,
+        run,
+      });
+      if (hygiene.skipped) {
+        results.push({
+          id: 'builtin:diff-hygiene',
+          event,
+          type: 'builtin',
+          status: 'skipped',
+          reason: hygiene.reason,
+          onFail: 'block',
+        });
+      } else {
+        for (const check of hygiene.checks) {
+          results.push({
+            id: `builtin:${check.id}`,
+            event,
+            type: 'builtin',
+            status: check.status === 'disabled' ? 'skipped' : check.status,
+            reason: check.status === 'disabled' ? 'disabled_by_config' : check.status === 'failed' ? 'hygiene_violation' : undefined,
+            onFail: 'block',
+            findings: check.findings,
+            remediation:
+              check.findings.length > 0
+                ? check.findings.map((f) => `${f.file}:${f.line} — ${f.remediation}`).join(' | ')
+                : undefined,
+          });
+        }
+      }
+    }
+  }
+
+  for (const [bucketEvent, entries] of resolveHookBuckets(config, event)) {
+    for (const hook of entries) {
+      const hasPaths = hook.paths.length > 0;
+      if (hasPaths && !matchesAnyPath(changedFiles, hook.paths)) {
+        results.push({
+          id: hook.id,
+          event: bucketEvent,
+          type: hook.type,
+          status: 'skipped',
+          reason: 'path_not_matched',
+          onFail: hook.onFail,
+        });
+        continue;
+      }
+
+      if (!hasPaths && docsAndAssetsOnly && CODE_OR_VERSION_GATED_EVENTS.has(bucketEvent)) {
+        results.push({
+          id: hook.id,
+          event: bucketEvent,
+          type: hook.type,
+          status: 'skipped',
+          reason: 'docs_assets_only_bypass',
+          onFail: hook.onFail,
+        });
+        continue;
+      }
+
+      if (hook.platforms.length > 0) {
+        const allowedPlatforms = hook.platforms.map(normalizePlatform);
+        if (!allowedPlatforms.includes(currentPlatform)) {
+          results.push({
+            id: hook.id,
+            event: bucketEvent,
+            type: hook.type,
+            status: 'unrunnable',
+            reason: 'platform_mismatch',
+            requiredPlatforms: hook.platforms,
+            currentPlatform,
+            onFail: hook.onFail,
+            remediation: `Run hook "${hook.id}" on supported platform (${hook.platforms.join(', ')}) before merging.`,
+          });
+          continue;
+        }
+      }
+
+      if (hook.requires.length > 0) {
+        const missing = hook.requires.filter(
+          (bin) => !hasBinary(bin, { run, platform: currentPlatform, env }),
+        );
+        if (missing.length > 0) {
+          results.push({
+            id: hook.id,
+            event: bucketEvent,
+            type: hook.type,
+            status: 'failed',
+            reason: 'missing_binary',
+            missingBinaries: missing,
+            onFail: 'block',
+            remediation: `Install required tool(s) (${missing.join(', ')}) on ${currentPlatform} and re-run "${bucketEvent}".`,
+          });
+          continue;
+        }
+      }
+
+      if (hook.type === 'instruction') {
+        const matchedPaths = hasPaths ? changedFiles.filter((f) => matchesAnyPath([f], hook.paths)) : changedFiles;
+        instructions.push({
+          id: hook.id,
+          event: bucketEvent,
+          text: hook.text,
+          matchedPaths,
+        });
+        results.push({
+          id: hook.id,
+          event: bucketEvent,
+          type: 'instruction',
+          status: 'emitted',
+          onFail: hook.onFail,
+        });
+        continue;
+      }
+
+      results.push(
+        executeCommandHook(hook, bucketEvent, {
+          projectRoot: resolvedRoot,
+          head,
+          changedFiles,
+          extraEnv,
+          env,
+          platform: currentPlatform,
+          run,
+        }),
+      );
+    }
+  }
+
+  const hasBlockingFailure = results.some(
+    (r) => r.status === 'failed' && (r.onFail !== 'warn' || r.reason === 'missing_binary'),
+  );
+  const unrunnableHooks = results.filter((r) => r.status === 'unrunnable' && r.onFail !== 'warn');
+
+  let status = 'passed';
+  let exitCode = 0;
+  if (hasBlockingFailure) {
+    status = 'failed';
+    exitCode = 1;
+  } else if (unrunnableHooks.length > 0) {
+    status = 'unrunnable';
+    exitCode = 3;
+  }
+
+  const timestamp = now().toISOString();
+  const stampPath = getStampPath(resolvedRoot, run);
+  if (stampPath && head) {
+    const stamp = readStamp(stampPath);
+    stamp.events = stamp.events ?? {};
+    stamp.events[event] = {
+      head,
+      status,
+      exitCode,
+      docsAndAssetsOnly,
+      unrunnableHooks: unrunnableHooks.map((r) => r.id),
+      timestamp,
+    };
+    writeStamp(stampPath, stamp);
+  }
+
+  return {
+    ok: exitCode === 0,
+    event,
+    status,
+    exitCode,
+    head,
+    baseRef,
+    docsAndAssetsOnly,
+    changedFiles,
+    instructions,
+    results,
+    unrunnableHooks: unrunnableHooks.map((r) => ({ id: r.id, requiredPlatforms: r.requiredPlatforms, remediation: r.remediation })),
+    diagnostics: results.filter((r) => r.status === 'failed' || r.status === 'unrunnable'),
+    timestamp,
+  };
+}
+
+export function recordReviewStamp({
+  projectRoot,
+  verdict,
+  notes = '',
+  run = defaultRun,
+  now = () => new Date(),
+} = {}) {
+  const normalizedVerdict = String(verdict ?? '').trim().toUpperCase();
+  if (normalizedVerdict !== 'PASS' && normalizedVerdict !== 'CHANGES_REQUIRED') {
+    throw new HookConfigError('invalid_review_verdict', `Verdict must be PASS or CHANGES_REQUIRED (got "${verdict ?? ''}").`);
+  }
+  const resolvedRoot = path.resolve(projectRoot);
+  const head = getHeadSha(resolvedRoot, run);
+  const stampPath = getStampPath(resolvedRoot, run);
+  if (!head || !stampPath) {
+    throw new HookConfigError('git_repo_required', `Cannot record review stamp outside a git repository with HEAD (${resolvedRoot}).`);
+  }
+
+  const stamp = readStamp(stampPath);
+  stamp.review = {
+    verdict: normalizedVerdict,
+    head,
+    notes: String(notes ?? ''),
+    recordedAt: now().toISOString(),
+  };
+  writeStamp(stampPath, stamp);
+
+  return {
+    ok: true,
+    stampPath,
+    review: stamp.review,
+  };
+}
+
+export function getHookStatus({ projectRoot, run = defaultRun } = {}) {
+  const resolvedRoot = path.resolve(projectRoot);
+  const head = getHeadSha(resolvedRoot, run);
+  const stampPath = getStampPath(resolvedRoot, run);
+  const stamp = readStamp(stampPath);
+  const reviewValidity = isReviewStampValid(resolvedRoot, stamp, { run });
+  const events = {};
+  for (const [ev, entry] of Object.entries(stamp.events ?? {})) {
+    events[ev] = {
+      ...entry,
+      fresh: isEventStampFresh(resolvedRoot, entry, { stamp, run }),
+    };
+  }
+  return {
+    ok: true,
+    head,
+    stampPath,
+    review: stamp.review ?? null,
+    reviewValid: reviewValidity.valid,
+    reviewValidity,
+    events,
+  };
+}
+
+function usage() {
+  return (
+    'Usage:\n' +
+    '  run-hooks.mjs --project <dir> --hook <event> [--base <ref>]\n' +
+    '  run-hooks.mjs --project <dir> --record-review --verdict <PASS|CHANGES_REQUIRED> [--notes "<text>"]\n' +
+    '  run-hooks.mjs --project <dir> --status\n'
+  );
+}
+
+export function runCli(
+  argv,
+  {
+    run = defaultRun,
+    env = process.env,
+    platform = process.platform,
+    now = () => new Date(),
+    hasBinary = defaultHasBinary,
+    stdout = process.stdout,
+    stderr = process.stderr,
+  } = {},
+) {
+  let values;
+  try {
+    values = parseArgs({
+      args: argv,
+      options: {
+        project: { type: 'string', default: '.' },
+        hook: { type: 'string' },
+        base: { type: 'string' },
+        'record-review': { type: 'boolean', default: false },
+        verdict: { type: 'string' },
+        notes: { type: 'string', default: '' },
+        status: { type: 'boolean', default: false },
+        help: { type: 'boolean', default: false },
+      },
+      strict: true,
+      allowPositionals: false,
+    }).values;
+  } catch (error) {
+    stderr.write(`Argument error: ${error.message}\n${usage()}`);
+    return 2;
+  }
+
+  if (values.help) {
+    stdout.write(usage());
+    return 0;
+  }
+
+  try {
+    if (values.status) {
+      const result = getHookStatus({ projectRoot: values.project, run });
+      stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      return 0;
+    }
+
+    if (values['record-review']) {
+      const result = recordReviewStamp({
+        projectRoot: values.project,
+        verdict: values.verdict,
+        notes: values.notes,
+        run,
+        now,
+      });
+      stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      return 0;
+    }
+
+    if (!values.hook) {
+      stderr.write(`Argument error: --hook, --record-review, or --status is required.\n${usage()}`);
+      return 2;
+    }
+
+    const result = runHooks({
+      projectRoot: values.project,
+      event: values.hook,
+      baseRef: values.base ?? null,
+      run,
+      env,
+      platform,
+      now,
+      hasBinary,
+    });
+    stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return result.exitCode;
+  } catch (error) {
+    const reasonCode = error instanceof HookConfigError ? error.reasonCode : 'hook_runner_error';
+    stdout.write(`${JSON.stringify({ ok: false, reasonCode, message: String(error.message ?? error) }, null, 2)}\n`);
+    return 2;
+  }
+}
+
+if (isCliEntry(import.meta.url)) {
+  process.exitCode = runCli(process.argv.slice(2));
+}

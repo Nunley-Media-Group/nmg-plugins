@@ -1,30 +1,44 @@
 # Fresh-Context Code Review Prompt
 
 Run this audit in an independent read-only subagent/session over `git diff <base>...HEAD`
-(plus any untracked/staged files). Pass the target issue's ACs, the repo's `REVIEW.md`,
-and the diff summary.
+(plus any untracked/staged files). Before starting, run `before:review` via `run-hooks.mjs`
+and inject any emitted `instruction` hook context alongside the target issue's ACs, the
+repo's `REVIEW.md`, and the diff summary.
 
 ---
 
-Review the branch changes against the target issue Acceptance Criteria (`AC1..ACk`) and the
-repository's `REVIEW.md` checklist.
+Review the branch changes against the target issue Acceptance Criteria (`AC1..ACk`),
+the universal anti-slop delivery bar below, and the repository's `REVIEW.md` checklist.
 
-## Audit Criteria
+## Audit Criteria (Report Violations as `Important`)
 
-1. **Acceptance Criteria Completeness**: Does the diff actually satisfy every AC in the issue,
-   and does an executable BDD scenario or behavioral test prove each one?
+1. **Acceptance Criteria & BDD Completeness**: Does the diff actually satisfy every AC in the
+   issue, and does an executable BDD scenario or behavioral test prove each one?
 2. **Branch & Error-Path Coverage**: For every new or changed conditional branch, fallback, or
    error handler in the diff, verify a test assertion exercises both outcomes.
-3. **Runtime Boundary Proof**: If HTTP contracts, DB queries/migrations, UI flows, or native
-   integrations changed, confirm Tier 2 live verification (and visual/log inspection where
-   applicable) was executed at the current HEAD.
-4. **`REVIEW.md` & Security**: Flag any violation of `REVIEW.md` rules, injection/auth/secret
+3. **SOLID & Architecture Regressions**: Flag God-file/complexity creep, missing dependency
+   injection/test seams, layer or circular-import violations, non-trivial duplicated logic
+   clones, and unjustified lint/type/analyzer suppressions.
+4. **Resilience & Lifecycle Defects**: Flag outbound HTTP/network/subprocess calls missing
+   wall-clock timeouts or cancellation, unguarded async callbacks after widget/component
+   disposal or unmount, and blocking/serial startup or post-auth waterfalls.
+5. **Cold-Start & Upgrade Compatibility**: Verify cold-start empty-cache behavior (no
+   RAM-only assumptions breaking cold start) and fresh-install vs. upgrade state/schema
+   preservation.
+6. **Rollout & Cutover Safety**: Flag breaking IaC, secret/env, DB schema/migration, API
+   contract, or store-metadata changes that fail during staggered rollouts or missing config.
+7. **Runtime Boundary Readiness & Proof**: Identify all changed HTTP, DB, UI, or native
+   boundaries; confirm Tier 1 + diff hygiene passed and either list the exact Tier 2 live
+   checks required next (when reviewing pre-Tier-2) or confirm Tier 2 + visual/log inspection
+   passed at the current `HEAD` (after any code edit).
+8. **`REVIEW.md` & Security**: Flag any violation of `REVIEW.md` rules, injection/auth/secret
    leaks, swallowed errors, or unrelated edits.
-5. **Versioning Hygiene**: If the repo uses root `VERSION`, verify `VERSION`, `CHANGELOG.md`,
-   and all `AGENTS.md` `## Versioning` mirrors match and reflect the issue's bump kind.
-6. **Stale Test Hygiene**: Confirm out-of-date assertions/robots were updated rather than
-   skipped or weakened, and flag any orphaned BDD step files, unreferenced test helpers,
-   skipped/dead tests, or tests for removed behavior left behind by the diff.
+9. **Versioning Hygiene**: If the repo uses root `VERSION`, verify `VERSION`, `CHANGELOG.md`,
+   and all `AGENTS.md` `## Versioning` mirrors match and reflect the issue's bump kind (or
+   will be rolled via `bump-version.mjs` cleanly).
+10. **Stale Test Hygiene**: Confirm out-of-date assertions/robots were updated rather than
+    skipped or weakened, and flag any orphaned BDD step files, unreferenced test helpers,
+    skipped/dead tests, or tests for removed behavior left behind by the diff.
 
 ## Output Format
 

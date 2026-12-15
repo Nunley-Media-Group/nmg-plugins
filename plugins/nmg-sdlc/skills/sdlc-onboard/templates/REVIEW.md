@@ -1,12 +1,13 @@
 # Review Instructions
 
 Fresh-context review checklist. Keep concise (≤ 120 lines / ≤ 30 rules); graduate
-mechanical rules to linters/tests when possible.
+mechanical rules to `.agents/sdlc-hooks.json` or linters/tests when possible.
 
 ## What Important Means
 
-Reserve **Important** for defects that break issue ACs, corrupt data, leak secrets/auth,
-crash/hang on reachable paths, or let a verification gate pass on stale or mocked evidence.
+Reserve **Important** for defects that break issue ACs, violate SOLID/architecture boundaries,
+introduce resilience/lifecycle or cold-start/upgrade bugs, corrupt data, leak secrets/auth,
+break rollout compatibility, or let a gate pass on stale or mocked evidence.
 Cap **Nits** at 5 per review with clear fixes.
 
 ## Always Check
@@ -15,7 +16,15 @@ Cap **Nits** at 5 per review with clear fixes.
   BDD scenario or behavioral test matching the issue ACs.
 - **Branch & error-path coverage**: Every new/changed conditional branch, fallback, or error
   handler has a test assertion exercising both outcomes.
-- **Runtime boundary proof**: New/changed HTTP, DB, UI, or native boundaries were exercised
+- **SOLID & architecture**: Flag God-file/complexity creep, missing dependency injection,
+  layer/import-cycle violations, duplicated logic clones, and unjustified lint/type suppressions.
+- **Resilience & lifecycle**: Flag outbound HTTP/network calls missing wall-clock timeouts or
+  cancellation, unguarded async callbacks after disposal/unmount, and blocking startup paths.
+- **Cold-start & upgrade safety**: Verify cold-start empty-cache behavior and fresh-install vs.
+  upgrade state/schema preservation (no silent data loss or stale in-memory-only assumptions).
+- **Rollout & cutover safety**: Flag breaking IaC, secret/env, schema, or store-metadata changes
+  that fail on staggered or unmigrated rollouts.
+- **Runtime boundary proof**: New/changed HTTP, DB, UI, or native boundaries are scheduled/verified
   live in Tier 2 (and screenshots/videos/crash logs inspected when visual).
 - **Injected test dependencies**: Tests sandbox env, clock, filesystem, git, and external processes.
 - **Evidence**: Cite exact `file:line` for every finding.

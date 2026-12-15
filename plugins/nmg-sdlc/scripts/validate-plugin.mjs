@@ -73,6 +73,103 @@ function checkRelativeLinks(markdownPath, markdownText, errors) {
   }
 }
 
+const ANTIGRAVITY_GROUPED_EVENTS = new Set(['PreToolUse', 'PostToolUse']);
+const ANTIGRAVITY_FLAT_EVENTS = new Set(['SessionStart', 'PreInvocation', 'PostInvocation', 'Stop']);
+
+function checkHookScriptReference(root, label, command, errors) {
+  const refs = [];
+  for (const match of command.matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/([^\s"'`]+)/g)) {
+    refs.push(match[1]);
+  }
+  for (const match of command.matchAll(/(?:^|\s)(\.\/[^\s"'`]+|scripts\/[^\s"'`]+)/g)) {
+    refs.push(match[1]);
+  }
+  for (const rel of refs) {
+    const resolved = path.resolve(root, rel);
+    if (resolved !== root && !resolved.startsWith(`${root}${path.sep}`)) {
+      errors.push(`${label} hook script escapes plugin root: ${rel}`);
+      continue;
+    }
+    if (!existsSync(resolved)) {
+      errors.push(`${label} hook references missing script: ${rel}`);
+    }
+  }
+}
+
+function validateHookHandlers(root, label, handlers, errors) {
+  if (!Array.isArray(handlers) || handlers.length === 0) {
+    errors.push(`${label} hooks must be a non-empty array`);
+    return;
+  }
+  for (const handler of handlers) {
+    if (!handler || typeof handler !== 'object' || Array.isArray(handler)) {
+      errors.push(`${label} hook handler must be an object`);
+      continue;
+    }
+    if (typeof handler.command !== 'string' || !handler.command.trim()) {
+      errors.push(`${label} hook handler requires a non-empty command`);
+      continue;
+    }
+    checkHookScriptReference(root, label, handler.command, errors);
+  }
+}
+
+function validateAntigravityHooks(root, hooksObj, errors) {
+  if (!hooksObj || typeof hooksObj !== 'object' || Array.isArray(hooksObj)) {
+    errors.push('hooks.json must be a JSON object');
+    return;
+  }
+  for (const [hookName, spec] of Object.entries(hooksObj)) {
+    if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+      errors.push(`hooks.json["${hookName}"] must be an object`);
+      continue;
+    }
+    for (const ev of ANTIGRAVITY_GROUPED_EVENTS) {
+      if (spec[ev] === undefined) continue;
+      if (!Array.isArray(spec[ev])) {
+        errors.push(`hooks.json["${hookName}"].${ev} must be an array`);
+        continue;
+      }
+      for (const group of spec[ev]) {
+        if (!group || typeof group !== 'object' || typeof group.matcher !== 'string') {
+          errors.push(`hooks.json["${hookName}"].${ev} entry requires a string matcher`);
+          continue;
+        }
+        validateHookHandlers(root, `hooks.json["${hookName}"].${ev}`, group.hooks, errors);
+      }
+    }
+    for (const ev of ANTIGRAVITY_FLAT_EVENTS) {
+      if (spec[ev] !== undefined) {
+        validateHookHandlers(root, `hooks.json["${hookName}"].${ev}`, spec[ev], errors);
+      }
+    }
+  }
+}
+
+function validateClaudeHooks(root, claudeHooksObj, errors) {
+  if (!claudeHooksObj || typeof claudeHooksObj !== 'object' || Array.isArray(claudeHooksObj)) {
+    errors.push('hooks/hooks.json must be a JSON object');
+    return;
+  }
+  if (!claudeHooksObj.hooks || typeof claudeHooksObj.hooks !== 'object' || Array.isArray(claudeHooksObj.hooks)) {
+    errors.push('hooks/hooks.json must define a hooks object');
+    return;
+  }
+  for (const [ev, groups] of Object.entries(claudeHooksObj.hooks)) {
+    if (!Array.isArray(groups)) {
+      errors.push(`hooks/hooks.json hooks.${ev} must be an array`);
+      continue;
+    }
+    for (const group of groups) {
+      if (!group || typeof group !== 'object') {
+        errors.push(`hooks/hooks.json hooks.${ev} entry must be an object`);
+        continue;
+      }
+      validateHookHandlers(root, `hooks/hooks.json.${ev}`, group.hooks, errors);
+    }
+  }
+}
+
 function readPyprojectVersion(pyprojectPath) {
   if (!existsSync(pyprojectPath)) return null;
   const text = readFileSync(pyprojectPath, 'utf8');
@@ -179,9 +276,13 @@ export function validatePluginDirectory(rootDir) {
   const hooksPath = path.join(root, 'hooks.json');
   if (existsSync(hooksPath)) {
     const hooks = readJson(hooksPath, errors);
-    if (hooks && (typeof hooks !== 'object' || Array.isArray(hooks))) {
-      errors.push('hooks.json must be a JSON object');
-    }
+    if (hooks) validateAntigravityHooks(root, hooks, errors);
+  }
+
+  const claudeHooksPath = path.join(root, 'hooks', 'hooks.json');
+  if (existsSync(claudeHooksPath)) {
+    const claudeHooks = readJson(claudeHooksPath, errors);
+    if (claudeHooks) validateClaudeHooks(root, claudeHooks, errors);
   }
 
   const skillsDir = path.join(root, 'skills');

@@ -1,9 +1,20 @@
 #!/usr/bin/env node
 
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { isCliEntry } from './lib/github-rest.mjs';
+import { defaultRun, isCliEntry } from './lib/github-rest.mjs';
+import {
+  defaultHasBinary,
+  getDirtyFiles,
+  getStampPath,
+  isReviewStampValid,
+  loadHooksConfig,
+  normalizePosixPath,
+  readStamp,
+  writeStamp,
+} from './lib/hooks-core.mjs';
+import { runHooks } from './run-hooks.mjs';
 
 const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)$/;
 const MAJOR_NOTE_RE = /^\*\*Version bump\*\*:\s*major\s*$/im;
@@ -414,6 +425,11 @@ export function bumpProjectVersion({
   major = false,
   dryRun = false,
   allowNoMirrors = false,
+  skipHooks = false,
+  run = defaultRun,
+  env = process.env,
+  platform = process.platform,
+  hasBinary = defaultHasBinary,
   now = () => new Date(),
 } = {}) {
   const versionPath = path.join(projectRoot, 'VERSION');
@@ -452,15 +468,127 @@ export function bumpProjectVersion({
     title,
   });
 
+  const uniqueMirrorFiles = [...new Set(mirrors.map((mirror) => mirror.file))];
+  const hookEnv = {
+    NMG_SDLC_PREVIOUS_VERSION: currentVersion,
+    NMG_SDLC_NEXT_VERSION: nextVersion,
+    NMG_SDLC_BUMP_KIND: bump,
+    NMG_SDLC_ISSUE: String(issueNumber),
+  };
+
+  let beforeVersionHook = null;
+  let afterVersionHook = null;
+  let hooksConfig = null;
+  let stampPath = null;
+  let hadValidReview = false;
+  let preDirty = new Set();
+
   if (!dryRun) {
+    stampPath = getStampPath(projectRoot, run);
+    if (stampPath) {
+      const existingStamp = readStamp(stampPath);
+      hadValidReview = isReviewStampValid(projectRoot, existingStamp, { run }).valid;
+      if (hadValidReview) {
+        preDirty = new Set(getDirtyFiles(projectRoot, run));
+      }
+    }
+
+    if (!skipHooks) {
+      hooksConfig = loadHooksConfig(projectRoot);
+      if (hooksConfig?.hooks?.['before:version']?.length) {
+        beforeVersionHook = runHooks({
+          projectRoot,
+          event: 'before:version',
+          run,
+          env,
+          platform,
+          now,
+          hasBinary,
+          extraEnv: hookEnv,
+        });
+        if (!beforeVersionHook.ok) {
+          throw new VersionBumpError(
+            'before_version_hook_failed',
+            `before:version hook failed (${beforeVersionHook.status}): ${beforeVersionHook.diagnostics.map((d) => d.remediation || d.id).join('; ')}`,
+          );
+        }
+      }
+    }
+
+    const rollbackSnapshots = [
+      { filePath: versionPath, existed: true, content: readFileSync(versionPath, 'utf8') },
+      { filePath: changelogPath, existed: existsSync(changelogPath), content: changelogRaw },
+      ...[...stagedUpdates.keys()].map((fullPath) => ({
+        filePath: fullPath,
+        existed: true,
+        content: readFileSync(fullPath, 'utf8'),
+      })),
+    ];
+
+    const rollbackVersionWrites = () => {
+      for (const snap of rollbackSnapshots) {
+        if (snap.existed) {
+          writeFileSync(snap.filePath, snap.content);
+        } else if (existsSync(snap.filePath)) {
+          unlinkSync(snap.filePath);
+        }
+      }
+    };
+
     writeFileSync(versionPath, `${nextVersion}\n`);
     for (const [fullPath, content] of stagedUpdates) {
       writeFileSync(fullPath, content);
     }
     writeFileSync(changelogPath, nextChangelog);
+
+    if (!skipHooks && hooksConfig?.hooks?.['after:version']?.length) {
+      try {
+        afterVersionHook = runHooks({
+          projectRoot,
+          event: 'after:version',
+          run,
+          env,
+          platform,
+          now,
+          hasBinary,
+          extraEnv: hookEnv,
+        });
+      } catch (error) {
+        rollbackVersionWrites();
+        throw error;
+      }
+      if (!afterVersionHook.ok) {
+        rollbackVersionWrites();
+        throw new VersionBumpError(
+          'after_version_hook_failed',
+          `after:version hook failed (${afterVersionHook.status}): ${afterVersionHook.diagnostics.map((d) => d.remediation || d.id).join('; ')}`,
+        );
+      }
+    }
+
+    if (hadValidReview && stampPath) {
+      const afterDirty = getDirtyFiles(projectRoot, run);
+      const newlyDirtyFromHooks = afterDirty.filter((f) => !preDirty.has(f));
+      const declaredOutputs = (hooksConfig?.hooks?.['after:version'] ?? []).flatMap((h) => h.outputs ?? []);
+      const allowedFiles = [
+        ...new Set(
+          ['VERSION', 'CHANGELOG.md', ...uniqueMirrorFiles, ...declaredOutputs, ...newlyDirtyFromHooks].map(
+            normalizePosixPath,
+          ),
+        ),
+      ];
+      const latestStamp = readStamp(stampPath);
+      if (latestStamp?.review?.head) {
+        latestStamp.review.versionBump = {
+          baseHead: latestStamp.review.head,
+          allowedFiles,
+          bumpedAt: now().toISOString(),
+        };
+        writeStamp(stampPath, latestStamp);
+      }
+    }
   }
 
-  const uniqueMirrorFiles = [...new Set(mirrors.map((mirror) => mirror.file))];
   return {
     ok: true,
     bump,
@@ -468,17 +596,33 @@ export function bumpProjectVersion({
     version: nextVersion,
     updatedFiles: ['VERSION', 'CHANGELOG.md', ...uniqueMirrorFiles],
     dryRun,
+    hooks: {
+      skipped: dryRun || skipHooks,
+      beforeVersion: beforeVersionHook ? { status: beforeVersionHook.status, exitCode: beforeVersionHook.exitCode } : null,
+      afterVersion: afterVersionHook ? { status: afterVersionHook.status, exitCode: afterVersionHook.exitCode } : null,
+    },
   };
 }
 
 function usage() {
   return (
     'Usage: bump-version.mjs --project <dir> --issue <N> [--label <name>...] ' +
-    '[--title "<title>"] [--issue-body "<text-or-path>"] [--major] [--dry-run] [--allow-no-mirrors]\n'
+    '[--title "<title>"] [--issue-body "<text-or-path>"] [--major] [--dry-run] [--allow-no-mirrors] [--skip-hooks]\n'
   );
 }
 
-export function runCli(argv, { stdout = process.stdout, stderr = process.stderr, now = () => new Date() } = {}) {
+export function runCli(
+  argv,
+  {
+    stdout = process.stdout,
+    stderr = process.stderr,
+    now = () => new Date(),
+    run = defaultRun,
+    env = process.env,
+    platform = process.platform,
+    hasBinary = defaultHasBinary,
+  } = {},
+) {
   let values;
   try {
     values = parseArgs({
@@ -492,6 +636,7 @@ export function runCli(argv, { stdout = process.stdout, stderr = process.stderr,
         major: { type: 'boolean', default: false },
         'dry-run': { type: 'boolean', default: false },
         'allow-no-mirrors': { type: 'boolean', default: false },
+        'skip-hooks': { type: 'boolean', default: false },
         help: { type: 'boolean', default: false },
       },
       strict: true,
@@ -526,6 +671,11 @@ export function runCli(argv, { stdout = process.stdout, stderr = process.stderr,
       major: values.major,
       dryRun: values['dry-run'],
       allowNoMirrors: values['allow-no-mirrors'],
+      skipHooks: values['skip-hooks'],
+      run,
+      env,
+      platform,
+      hasBinary,
       now,
     });
     stdout.write(`${JSON.stringify(result, null, 2)}\n`);

@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
  * Default synchronous process runner injected by CLI entrypoints.
  */
 export function defaultRun(command, args, options = {}) {
-  return spawnSync(command, args, { encoding: 'utf8', ...options });
+  return spawnSync(command, args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, ...options });
 }
 
 /**

@@ -1,0 +1,227 @@
+#!/usr/bin/env sh
+set -u
+
+if [ "${NMG_SDLC_BYPASS:-}" = "1" ]; then
+  echo "[nmg-sdlc] pre-push bypassed by NMG_SDLC_BYPASS=1" >&2
+  exit 0
+fi
+
+REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+GIT_DIR=$(git -C "$REPO_ROOT" rev-parse --git-dir 2>/dev/null || echo ".git")
+
+RUNNER=""
+for candidate in \
+  "${NMG_SDLC_PLUGIN_ROOT:-}/scripts/run-hooks.mjs" \
+  "${HOME:-}/.gemini/config/plugins/nmg-sdlc/scripts/run-hooks.mjs" \
+  "$REPO_ROOT/.agents/plugins/nmg-sdlc/scripts/run-hooks.mjs" \
+  "${HOME:-}/.claude/plugins/nmg-sdlc/scripts/run-hooks.mjs" \
+  "${HOME:-}/.codex/plugins/nmg-sdlc/scripts/run-hooks.mjs" \
+  "${HOME:-}/.agents/plugins/nmg-sdlc/scripts/run-hooks.mjs" \
+  "$REPO_ROOT/scripts/run-hooks.mjs"
+do
+  if [ -n "$candidate" ] && [ -f "$candidate" ]; then
+    RUNNER="$candidate"
+    break
+  fi
+done
+
+if [ -z "$RUNNER" ] && [ -n "${HOME:-}" ] && [ -d "${HOME:-}/.claude/plugins/cache" ]; then
+  for cached in "${HOME:-}"/.claude/plugins/cache/*/nmg-sdlc/*/scripts/run-hooks.mjs; do
+    if [ -f "$cached" ]; then
+      RUNNER="$cached"
+      break
+    fi
+  done
+fi
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "[nmg-sdlc] ERROR: Node.js 20+ is required to run .githooks/pre-push." >&2
+  exit 1
+fi
+
+if [ -n "$RUNNER" ]; then
+  set +e
+  node "$RUNNER" --project "$REPO_ROOT" --hook pre-push
+  RC=$?
+  set -e
+  if [ "$RC" -eq 3 ]; then
+    echo "[nmg-sdlc] WARNING: pre-push hook(s) unrunnable on this OS (platform mismatch). Push allowed; merge remains blocked until verified on a supported host." >&2
+    exit 0
+  fi
+  exit "$RC"
+fi
+
+# Self-contained plain-Node 20+ fallback when nmg-sdlc plugin is not installed locally
+node --input-type=module - "$REPO_ROOT" "$GIT_DIR" <<'EOF'
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+
+const [repoRoot, rawGitDir] = process.argv.slice(2);
+const configPath = path.join(repoRoot, '.agents', 'sdlc-hooks.json');
+if (!existsSync(configPath)) process.exit(0);
+
+const runGit = (args) => spawnSync('git', args, { cwd: repoRoot, encoding: 'utf8' });
+const normPath = (p) => String(p ?? '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+/g, '/');
+const normPlat = (p) => {
+  const s = String(p ?? '').trim().toLowerCase();
+  if (s === 'macos' || s === 'osx') return 'darwin';
+  if (s === 'windows') return 'win32';
+  return s;
+};
+
+let config;
+try {
+  config = JSON.parse(readFileSync(configPath, 'utf8'));
+} catch (err) {
+  console.error(`[nmg-sdlc] Invalid .agents/sdlc-hooks.json: ${err.message}`);
+  process.exit(2);
+}
+
+const splitLines = (s) => String(s ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+let baseRef = null;
+for (const ref of ['origin/main', 'origin/master', 'main', 'master', 'HEAD~1']) {
+  if (runGit(['rev-parse', '--verify', '--quiet', ref]).status === 0) {
+    baseRef = ref;
+    break;
+  }
+}
+
+const changedSet = new Set();
+if (baseRef) {
+  const r = runGit(['diff', '--name-only', `${baseRef}...HEAD`]);
+  if (r.status === 0) splitLines(r.stdout).forEach((f) => changedSet.add(normPath(f)));
+} else {
+  const r = runGit(['diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD']);
+  if (r.status === 0) splitLines(r.stdout).forEach((f) => changedSet.add(normPath(f)));
+}
+for (const args of [['diff', '--name-only'], ['diff', '--name-only', '--cached'], ['ls-files', '--others', '--exclude-standard']]) {
+  const r = runGit(args);
+  if (r.status === 0) splitLines(r.stdout).forEach((f) => changedSet.add(normPath(f)));
+}
+const changedFiles = [...changedSet].sort();
+
+const ASSET_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.ico', '.pdf', '.mp4', '.mov', '.webm', '.mp3', '.wav', '.woff', '.woff2', '.ttf', '.otf']);
+const CODE_EXT = new Set(['.json', '.yaml', '.yml', '.toml', '.xml', '.ini', '.cfg', '.mjs', '.cjs', '.js', '.jsx', '.ts', '.tsx', '.py', '.dart', '.go', '.rs', '.rb', '.sh', '.bash', '.zsh', '.ps1', '.java', '.kt', '.swift', '.c', '.cc', '.cpp', '.h', '.hpp', '.sql']);
+const isDocOrAsset = (file) => {
+  const n = normPath(file);
+  const base = path.posix.basename(n).toLowerCase();
+  if (base === 'changelog.md' || base === 'version' || base.startsWith('whats_new')) return false;
+  const ext = path.posix.extname(base);
+  if (ASSET_EXT.has(ext)) return true;
+  if (CODE_EXT.has(ext)) return false;
+  if (base.startsWith('readme') && (ext === '.md' || ext === '.mdx' || ext === '')) return true;
+  if (base.startsWith('license') || base === 'contributing.md' || base === 'security.md' || base === 'code_of_conduct.md') return true;
+  return (n.startsWith('docs/') || n.includes('/docs/')) && ['.md', '.mdx', '.txt', '.rst', '.adoc'].includes(ext);
+};
+const docsAndAssetsOnly = changedFiles.length > 0 && changedFiles.every(isDocOrAsset);
+
+const expandBraces = (pat) => {
+  const m = /\{([^{}]+)\}/.exec(pat);
+  if (!m) return [pat];
+  return m[1].split(',').flatMap((part) => expandBraces(`${pat.slice(0, m.index)}${part}${pat.slice(m.index + m[0].length)}`));
+};
+const globToRe = (pat) => {
+  const n = normPath(pat);
+  let re = '^';
+  for (let i = 0; i < n.length; i += 1) {
+    const c = n[i];
+    if (c === '*') {
+      if (n[i + 1] === '*') {
+        if (n[i + 2] === '/') { re += '(?:.*/)?'; i += 2; } else { re += '.*'; i += 1; }
+      } else re += '[^/]*';
+    } else if (c === '?') re += '[^/]';
+    else if ('\\^$.|+()[]{}'.includes(c)) re += `\\${c}`;
+    else re += c;
+  }
+  return new RegExp(`${re}$`);
+};
+const matchGlob = (f, pat) => expandBraces(pat).some((p) => globToRe(p).test(normPath(f)));
+const matchesPatterns = (files, patterns) => {
+  if (!Array.isArray(patterns) || patterns.length === 0) return true;
+  const hasPos = patterns.some((p) => !String(p).startsWith('!'));
+  return files.some((f) => {
+    let ok = !hasPos;
+    for (const p of patterns) {
+      if (p.startsWith('!')) { if (matchGlob(f, p.slice(1))) ok = false; }
+      else if (matchGlob(f, p)) ok = true;
+    }
+    return ok;
+  });
+};
+
+const currentPlat = normPlat(process.platform);
+const hooks = Array.isArray(config?.hooks?.['pre-push']) ? config.hooks['pre-push'] : [];
+let hasFailure = false;
+const unrunnable = [];
+
+for (const hook of hooks) {
+  const id = hook.id || 'pre-push';
+  const hasPaths = Array.isArray(hook.paths) && hook.paths.length > 0;
+  if (hasPaths && !matchesPatterns(changedFiles, hook.paths)) continue;
+  if (!hasPaths && docsAndAssetsOnly) continue;
+
+  if (Array.isArray(hook.platforms) && hook.platforms.length > 0) {
+    if (!hook.platforms.map(normPlat).includes(currentPlat)) {
+      if (hook.onFail !== 'warn') unrunnable.push(id);
+      continue;
+    }
+  }
+
+  if (Array.isArray(hook.requires)) {
+    const missing = hook.requires.filter((bin) =>
+      currentPlat === 'win32'
+        ? spawnSync('where', [bin], { encoding: 'utf8' }).status !== 0
+        : spawnSync('sh', ['-c', 'command -v "$1" >/dev/null 2>&1', '_', bin], { encoding: 'utf8' }).status !== 0,
+    );
+    if (missing.length > 0) {
+      console.error(`[nmg-sdlc] Hook "${id}" missing required binary on ${currentPlat}: ${missing.join(', ')}`);
+      hasFailure = true;
+      continue;
+    }
+  }
+
+  if (hook.type === 'instruction' || (!hook.command && (hook.text || hook.instruction))) continue;
+  const shell = currentPlat === 'win32' ? 'cmd' : 'sh';
+  const args = currentPlat === 'win32' ? ['/c', hook.command] : ['-c', hook.command];
+  const res = spawnSync(shell, args, {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    timeout: (hook.timeoutSec || 120) * 1000,
+    stdio: 'inherit',
+  });
+  if (res.status !== 0 || res.error) {
+    if (hook.onFail === 'warn') {
+      console.warn(`[nmg-sdlc] Hook "${id}" warned (exit ${res.status ?? 1}).`);
+    } else {
+      console.error(`[nmg-sdlc] Hook "${id}" failed (exit ${res.status ?? 1}).`);
+      hasFailure = true;
+    }
+  }
+}
+
+const headRes = runGit(['rev-parse', 'HEAD']);
+const head = headRes.status === 0 ? headRes.stdout.trim() : null;
+if (head) {
+  const resolvedGitDir = path.isAbsolute(rawGitDir) ? rawGitDir : path.resolve(repoRoot, rawGitDir);
+  const stampPath = path.join(resolvedGitDir, '.nmg-sdlc-hook-stamp.json');
+  let stamp = {};
+  if (existsSync(stampPath)) {
+    try { stamp = JSON.parse(readFileSync(stampPath, 'utf8')); } catch { stamp = {}; }
+  }
+  const status = hasFailure ? 'failed' : unrunnable.length > 0 ? 'unrunnable' : 'passed';
+  const exitCode = hasFailure ? 1 : unrunnable.length > 0 ? 3 : 0;
+  stamp.events = stamp.events || {};
+  stamp.events['pre-push'] = { head, status, exitCode, docsAndAssetsOnly, unrunnableHooks: unrunnable, timestamp: new Date().toISOString() };
+  mkdirSync(path.dirname(stampPath), { recursive: true });
+  const tmp = `${stampPath}.tmp-${process.pid}`;
+  writeFileSync(tmp, `${JSON.stringify(stamp, null, 2)}\n`);
+  renameSync(tmp, stampPath);
+}
+
+if (hasFailure) process.exit(1);
+if (unrunnable.length > 0) {
+  console.warn(`[nmg-sdlc] WARNING: pre-push hook(s) unrunnable on ${currentPlat} (${unrunnable.join(', ')}). Push allowed; merge remains blocked until verified on a supported host.`);
+}
+process.exit(0);
+EOF

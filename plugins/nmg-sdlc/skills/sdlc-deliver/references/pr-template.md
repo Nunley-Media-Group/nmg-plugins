@@ -15,9 +15,11 @@ Closes #<N>
 | AC1 | <criterion summary> | `<exact command or scenario>` — passed at `<short-sha>` |
 
 ## Verification Summary
-- **Tier 1**: `<commands>` — passed
+- **Tier 1 & Diff Hygiene**: `<commands>` + `run-hooks.mjs --hook verify:tier1` — passed
+- **Anti-Slop Review Checks**: SOLID/architecture, resilience/timeouts/disposal, cold-start/upgrade, rollout safety — audited (`0` Important findings remaining)
+- **Repo Hooks (`before:pr` / `pre-push`)**: `<passed | skipped (docs/assets only) | unrunnable on <platform>: <hook ids>>`
+- **Fresh-Context Review Stamp**: `PASS` at `<short-sha>` (via `run-hooks.mjs --record-review --verdict PASS`)
 - **Tier 2**: `<live stack / simulator / browser case, or "N/A — <reason>">` (note if unrunnable on cloud host; do not auto-merge)
 - **Visual / Log Inspection**: `<screenshots/video reviewed + crash/error logs clean, or N/A>`
-- **Fresh-Context Review**: Passed against `REVIEW.md` (`0` Important findings remaining)
 - **Version**: `<X.Y.Z>` (`<patch|minor|major>`) or `N/A (no VERSION file)`
 ```

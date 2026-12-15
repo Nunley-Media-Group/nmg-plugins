@@ -2,10 +2,11 @@
 name: sdlc-deliver
 description: >-
   Deliver GitHub issues or features end-to-end with harness-owned freeflow
-  execution, multi-layer BDD/unit tests, live Tier 2 verification, inspected
-  visual/log evidence, fresh-context code review, label-driven versioning, and
-  auto-merge. Use for requests like "deliver all issues for feature X",
-  "/sdlc-deliver #101", or shipping current branch changes.
+  execution, multi-layer BDD/unit tests, built-in diff hygiene & repo lifecycle
+  hooks, fresh-context code review before Tier 2 with HEAD-bound stamping,
+  live Tier 2 verification, label-driven versioning, and auto-merge. Use for
+  requests like "deliver all issues for feature X", "/sdlc-deliver #101", or
+  shipping current branch changes.
 ---
 
 # SDLC Deliver
@@ -14,10 +15,11 @@ Freeflow, outcome-driven delivery. Your host harness owns **how** you explore,
 plan, branch/worktree, parallelize, and implement — no artificial phase walls.
 This skill enforces **what must be proven** before code merges.
 
-## 1. Resolve Scope & Project Rules
+## 1. Resolve Scope & Project Rules (`before:scope` / `after:scope`)
 
 Resolve scripts relative to this plugin root (`<plugin-root>` = parent of `skills/sdlc-deliver/`).
 
+- Run `node "<plugin-root>/scripts/run-hooks.mjs" --project . --hook before:scope` if `.agents/sdlc-hooks.json` exists and inject any emitted `instruction` context.
 - **Multi-issue / feature requests** (e.g. *"deliver all issues for feature X"* or `#574 #575`):
   Run `node "<plugin-root>/scripts/ready-set.mjs" --project . [--filter "<keyword-or-milestone>"]`
   (REST-only `gh api`, no `specs/` or `spec-created` needed). Respect GitHub's native
@@ -26,13 +28,14 @@ Resolve scripts relative to this plugin root (`<plugin-root>` = parent of `skill
 - **Single issue / current branch**: Fetch issue `#N` via `gh api repos/{owner}/{repo}/issues/<N>`
   (derive `owner/repo` from `git remote get-url origin`; avoid GraphQL/`gh issue view`).
 - Read the repo's `AGENTS.md` (plus scoped subdir `AGENTS.md` in touched areas),
-  `REVIEW.md`, and optional `steering/test-selection.md`.
+  `REVIEW.md`, `.agents/sdlc-hooks.json` (if present), and optional `steering/test-selection.md`.
 - **Versioning & onboarding conflict preflight**: If a root `VERSION` file exists,
   check whether `AGENTS.md` lacks a `## Versioning` table, explicitly forbids PR
   version bumps (e.g. legacy `changes/*.md` fragment workflows), or a shadowing
   repo-local delivery skill (such as `.agents/skills/deliver/`) exists. If any
   conflict is detected, pause and ask the user whether to run `/sdlc-onboard` first
   or intentionally skip bumping for this PR — never silently skip `bump-version.mjs`.
+- Run `after:scope` hooks if configured.
 
 ## 2. Harness-Aware Orchestration & Cost Control
 
@@ -43,42 +46,78 @@ Follow [harness-adapters.md](references/harness-adapters.md) for your runtime:
 - **Standalone Codex**: Coordinate via `spawn_agent` / `--worktree` using `~/.codex/agents/*.toml`
   profiles when configured, and `codex review` / read-only subagent for review.
 
-## 3. Build, Test & Verify (The Proof Bar)
+## 3. Build, Tier 1 & Stale Test Sweep (`verify:tier1`)
 
 See [verification-standards.md](references/verification-standards.md) for full details:
 
 1. **Executable BDD + Multi-Layer Tests**: Map every issue Acceptance Criterion (`AC1..ACk`)
    to executable BDD scenarios (`*.feature` / behavioral tests) plus targeted unit/native
-   tests across every touched runtime layer.
-2. **Tiered, Diff-Scoped Checks**:
-   - **Tier 1 (always)**: Fast static analysis/lint/typecheck + diff-scoped unit/BDD/native tests.
-   - **Tier 2 (mandatory for runtime/UI/API/DB/native boundaries)**: Prove it **live**
-     against the real running stack, simulator/emulator/head-unit, or browser. Never treat
-     mocked unit tests alone as boundary proof.
-   - **Tier 3 (only if requested or pre-release)**: Full multi-platform / full E2E suite.
-3. **Stale Test Cleanup Sweep**: Sweep unit, widget, BDD, and E2E/integration tests,
+   tests across every touched runtime layer, adhering to SOLID/resilience/cold-start standards.
+2. **Stale Test Cleanup Sweep**: Sweep unit, widget, BDD, and E2E/integration tests,
    step definitions, helpers, and robots in touched and related areas — update out-of-date
    assertions or locators to match current behavior, and delete orphaned BDD step files,
    dead helpers, skipped/disabled tests, and tests for removed behavior.
-4. **Capture & Self-Inspect Evidence**: For UI, mobile, web, or head-unit changes, capture
+3. **Run Tier 1 + Built-in Diff Hygiene & Hooks**:
+   Run `node "<plugin-root>/scripts/run-hooks.mjs" --project . --hook verify:tier1` (runs
+   built-in stack-agnostic diff hygiene first, then repo `before:verify:tier1` / `verify:tier1` /
+   `after:verify:tier1` hooks) plus repo Tier 1 typecheck/lint/unit/BDD commands.
+
+## 4. Fresh-Context Code Review (Mandatory — Before Tier 2)
+
+Run fresh-context review **after Tier 1 and before expensive Tier 2 live verification** so
+architectural, resilience, and rollout defects are fixed before running simulator/stack suites:
+
+1. Run `node "<plugin-root>/scripts/run-hooks.mjs" --project . --hook before:review` and inject
+   any emitted `instruction` context into the reviewer prompt.
+2. Dispatch an independent read-only reviewer over `git diff <base>...HEAD` using
+   [reviewer-prompt.md](references/reviewer-prompt.md) against the issue's ACs, the universal
+   anti-slop delivery bar, and repo `REVIEW.md`.
+3. Fix any valid findings, re-run Tier 1, and re-run delta review until `Verdict: PASS`.
+4. Commit clean reviewed code (if dirty) and record the `HEAD`-bound review stamp:
+   `node "<plugin-root>/scripts/run-hooks.mjs" --project . --record-review --verdict PASS`
+5. Run `after:review` hooks if configured.
+6. **Stamp invalidation rule**: Any post-review code edit invalidates the `HEAD` review stamp and
+   requires a delta re-review and re-verification.
+
+## 5. Tier 2 Live Verification (`before:verify:tier2` / `after:verify:tier2`)
+
+1. Run `before:verify:tier2` hooks if configured (injecting any `instruction` context).
+2. **Tier 2 (mandatory for runtime/UI/API/DB/native boundaries)**: Prove the reviewed `HEAD`
+   **live** against the real running stack, simulator/emulator/head-unit, or browser. Never
+   treat mocked unit tests alone as boundary proof.
+3. **Capture & Self-Inspect Evidence**: For UI, mobile, web, or head-unit changes, capture
    real screenshots and/or screen recordings and **actively inspect the images, video frames,
    and runtime/crash logs** before claiming done.
+4. **Tier 3 (only if requested or pre-release)**: Full multi-platform / full E2E suite.
+5. Run `after:verify:tier2` hooks if configured. If Tier 2 required any code fix, re-run Tier 1,
+   delta fresh-context review (`--record-review --verdict PASS`), and Tier 2.
 
-## 4. Fresh-Context Code Review (Mandatory)
-
-Never rely solely on the authoring context to audit its own diff. Dispatch an independent
-read-only reviewer over `git diff <base>...HEAD` using [reviewer-prompt.md](references/reviewer-prompt.md)
-against the issue's ACs and repo `REVIEW.md`. Fix valid findings and re-run affected checks.
-
-## 5. Version, PR & Auto-Merge
+## 6. Version, Pre-Push, PR & Auto-Merge
 
 1. **Label-driven version & CHANGELOG bump** (when the repo has a root `VERSION` file; see [versioning.md](references/versioning.md)):
    Run `node "<plugin-root>/scripts/bump-version.mjs" --project . --issue <N> --label <labels> --title "<title>"`.
+   - Automatically runs `before:version` hooks before file mutation and `after:version` hooks
+     immediately after writing `VERSION`/`CHANGELOG.md`/mirrors.
+   - Preserves a valid prior `HEAD` review stamp when only `VERSION`, `CHANGELOG.md`, declared
+     mirrors, and `after:version` hook outputs changed.
    - `bug` → `patch`; `enhancement` or unmatched → `minor`; `major` only when explicitly authorized.
-   - Fails closed if `BREAKING` appears without explicit major authorization.
-   - Fails closed with `undeclared_mirrors` if `AGENTS.md` lacks `## Versioning` while standard manifests match `VERSION` (pass `--allow-no-mirrors` only when intentionally bumping `VERSION` alone).
-2. **Open PR**: Use [pr-template.md](references/pr-template.md) (`Closes #N` + `AC → Concrete Evidence` table + Tier 1/2/3 results).
-3. **CI & Merge Policy**:
-   - **Always auto-merge** once Tier 1 + applicable Tier 2 + fresh-context review + required CI checks are green.
-   - **Fail closed on missing Tier 2**: If required Tier 2 live/simulator proof could not run on this host (e.g. a cloud container), **do not auto-merge** — leave the PR open, list the unrunnable Tier 2 checks in the PR Evidence table, and prompt/card the user to run them locally.
-   - If `origin/main` advances while open and conflicts in version/CHANGELOG files, merge/rebase `origin/main` and re-run `bump-version.mjs` cleanly.
+   - Fails closed if `BREAKING` appears without explicit major authorization or on `undeclared_mirrors`.
+2. **Pre-PR / Pre-Push Gates (`before:pr`, `pre-push`)**:
+   Commit final changes, run `node "<plugin-root>/scripts/run-hooks.mjs" --project . --hook before:pr`,
+   and push (`git push` triggers `.githooks/pre-push` if installed).
+   - **Docs/assets-only & Draft PRs**: Docs/static-asset diffs bypass heavy code/version gates;
+     Draft PRs (`draft: true`) may be opened before final review/`VERSION` stamps.
+3. **Open PR (`after:pr`)**: Use [pr-template.md](references/pr-template.md) (`Closes #N` +
+   `AC → Concrete Evidence` table + Anti-Slop/Hook checks + `HEAD` review stamp + Tier 1/2/3 results),
+   then run `after:pr` hooks if configured.
+4. **CI & Merge Policy (`before:merge`, `after:merge`)**:
+   - Run `before:merge` hooks if configured, ensure required CI checks are green, and **auto-merge**
+     once Tier 1 + applicable Tier 2 + fresh-context review stamp + hooks + CI are green (`pretool-guard.mjs`
+     enforces hooks, `VERSION` bump, and `HEAD` review stamp deterministically).
+   - **Fail closed on missing Tier 2 or `unrunnable` hooks (exit `3`)**: If required Tier 2 proof
+     or platform-mismatched hooks could not run on this host, **do not auto-merge** — leave the PR
+     open, list the unrunnable items in the PR Evidence table, and prompt the user to run them on
+     a supported host.
+   - Run `after:merge` hooks if configured. If `origin/main` advances while open and conflicts in
+     version/CHANGELOG files, merge/rebase `origin/main`, re-run `bump-version.mjs` cleanly,
+     re-stamp `before:pr`, push, and merge.
