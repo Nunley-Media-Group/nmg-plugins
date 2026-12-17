@@ -95,7 +95,9 @@ architectural, resilience, and rollout defects are fixed before running simulato
 ## 6. Version, Pre-Push, PR & Auto-Merge
 
 1. **Label-driven version & CHANGELOG bump** (when the repo has a root `VERSION` file; see [versioning.md](references/versioning.md)):
-   Run `node "<plugin-root>/scripts/bump-version.mjs" --project . --issue <N> --label <labels> --title "<title>"`.
+   Run `node "<plugin-root>/scripts/bump-version.mjs" --project . --issue <N> --label <labels> --title "<title>" --section <features|fixes|internal> [--entry "<plain-language user-facing note>"]`.
+   - Use `--section features` or `--section fixes` with a plain-language, non-technical `--entry` (or pre-author curated `### Features` / `### Bug Fixes` bullets under `## [Unreleased]`) for end-user changes; route CI, infra, refactor, test, and tooling changes to `--section internal` (`### Internal`).
+   - User-facing bullets fail closed (`changelog_internal_leak`) if they mention internal tooling, code identifiers, file paths, or infrastructure; uncurated fallbacks default safely to `### Internal`.
    - Automatically runs `before:version` hooks before file mutation and `after:version` hooks
      immediately after writing `VERSION`/`CHANGELOG.md`/mirrors.
    - Preserves a valid prior `HEAD` review stamp when only `VERSION`, `CHANGELOG.md`, declared
