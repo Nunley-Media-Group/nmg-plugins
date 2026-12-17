@@ -3,6 +3,7 @@
 import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { buildRolledChangelog } from './lib/changelog-guard.mjs';
 import { defaultRun, isCliEntry } from './lib/github-rest.mjs';
 import {
   defaultHasBinary,
@@ -381,36 +382,16 @@ function prepareMirrorUpdate(projectRoot, mirror, currentVersion, nextVersion, s
 }
 
 /**
- * Roll CHANGELOG.md `[Unreleased]` entries under `## [nextVersion] - YYYY-MM-DD`.
- * Preserves any bullet mentioning `(#N)`; adds `- <title> (#N)` otherwise.
+ * Roll CHANGELOG.md `[Unreleased]` entries under `## [nextVersion] - YYYY-MM-DD`
+ * with Keep a Changelog subsections (`### Features`, `### Bug Fixes`, `### Internal`).
+ * Uncurated fallbacks default safely to `### Internal`; user-facing subsections fail closed
+ * on internal/technical leakage.
  */
-export function rollChangelog(changelogText, { nextVersion, date, issueNumber, title }) {
-  const text = String(changelogText ?? '');
-  const unreleasedRe = /^##\s+\[Unreleased\][ \t]*$/m;
-  const match = unreleasedRe.exec(text);
-  const heading = `## [${nextVersion}] - ${date}`;
-  const fallbackBullet = `- ${String(title || `Deliver issue #${issueNumber}`).trim()} (#${issueNumber})`;
-
-  if (!match) {
-    return `# Changelog\n\n## [Unreleased]\n\n${heading}\n\n${fallbackBullet}\n`;
-  }
-
-  const bodyStart = match.index + match[0].length;
-  const rest = text.slice(bodyStart);
-  const nextHeadingMatch = /\n##\s+\[/.exec(rest);
-  const unreleasedBody = (nextHeadingMatch ? rest.slice(0, nextHeadingMatch.index) : rest).trim();
-  const tail = nextHeadingMatch ? rest.slice(nextHeadingMatch.index).replace(/^\n+/, '') : '';
-
-  const citationRe = new RegExp(`#${issueNumber}(?!\\d)`);
-  let releaseBody = unreleasedBody;
-  if (!releaseBody) {
-    releaseBody = fallbackBullet;
-  } else if (!citationRe.test(releaseBody)) {
-    releaseBody = `${releaseBody}\n${fallbackBullet}`;
-  }
-
-  const prefix = text.slice(0, match.index + match[0].length);
-  return `${prefix}\n\n${heading}\n\n${releaseBody}\n${tail ? `\n${tail}` : ''}`;
+export function rollChangelog(changelogText, options) {
+  return buildRolledChangelog(changelogText, {
+    ...options,
+    createError: (code, message) => new VersionBumpError(code, message),
+  });
 }
 
 /**
@@ -422,6 +403,8 @@ export function bumpProjectVersion({
   labels = [],
   title = '',
   issueBody = '',
+  section = '',
+  entry = '',
   major = false,
   dryRun = false,
   allowNoMirrors = false,
@@ -466,6 +449,8 @@ export function bumpProjectVersion({
     date,
     issueNumber,
     title,
+    section,
+    entry,
   });
 
   const uniqueMirrorFiles = [...new Set(mirrors.map((mirror) => mirror.file))];
@@ -607,7 +592,9 @@ export function bumpProjectVersion({
 function usage() {
   return (
     'Usage: bump-version.mjs --project <dir> --issue <N> [--label <name>...] ' +
-    '[--title "<title>"] [--issue-body "<text-or-path>"] [--major] [--dry-run] [--allow-no-mirrors] [--skip-hooks]\n'
+    '[--title "<title>"] [--issue-body "<text-or-path>"] ' +
+    '[--section <features|fixes|internal>] [--entry "<user-facing-note>"] ' +
+    '[--major] [--dry-run] [--allow-no-mirrors] [--skip-hooks]\n'
   );
 }
 
@@ -633,6 +620,8 @@ export function runCli(
         label: { type: 'string', multiple: true, default: [] },
         title: { type: 'string', default: '' },
         'issue-body': { type: 'string', default: '' },
+        section: { type: 'string', default: '' },
+        entry: { type: 'string', default: '' },
         major: { type: 'boolean', default: false },
         'dry-run': { type: 'boolean', default: false },
         'allow-no-mirrors': { type: 'boolean', default: false },
@@ -668,6 +657,8 @@ export function runCli(
       labels: values.label,
       title: values.title,
       issueBody,
+      section: values.section,
+      entry: values.entry,
       major: values.major,
       dryRun: values['dry-run'],
       allowNoMirrors: values['allow-no-mirrors'],

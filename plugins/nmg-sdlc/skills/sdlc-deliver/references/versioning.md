@@ -57,8 +57,11 @@ when intentionally bumping `VERSION` and `CHANGELOG.md` alone.
 
 ## CHANGELOG Rolling
 
-- `bump-version.mjs` moves entries from `## [Unreleased]` under `## [X.Y.Z] - YYYY-MM-DD`.
-- If a bullet already cites `(#N)`, it is preserved as-is; otherwise `- <issue title> (#N)` is added.
+- `bump-version.mjs` rolls `## [Unreleased]` under `## [X.Y.Z] - YYYY-MM-DD` using canonical Keep a Changelog subsections: `### Features`, `### Bug Fixes`, and `### Internal` (in that order).
+- Pass `--section <features|fixes|internal>` and, for `features`/`fixes`, `--entry "<plain-language user-facing summary>"` (or curate `### Features` / `### Bug Fixes` / `### Internal` under `## [Unreleased]` citing `(#N)`).
+- **Safe-by-default fallback**: When `[Unreleased]` has no curated bullet citing `#N` and `--section` / `--entry` are omitted (or `--section internal` is passed), `- <title> (#N)` is placed under `### Internal` so raw engineering issue titles never leak to end users.
+- **Plain-language guardrail**: Every bullet under `### Features` and `### Bug Fixes` is checked before writing any files and fails closed (`changelog_internal_leak`, exit `1`) if it contains backticks, file paths, code/test identifiers, CI/workflow terms, linters/static analysis, or infrastructure internals.
+- **Traceability**: Existing `(#N)` citations are preserved without duplication across all subsections.
 - If `origin/main` advances before merge and conflicts only on `VERSION`, `CHANGELOG.md`, or
   declared mirrors, merge/rebase `origin/main`, reset those files to `origin/main`, and rerun
   `bump-version.mjs` against the updated `VERSION`.

@@ -35,7 +35,10 @@ the universal anti-slop delivery bar below, and the repository's `REVIEW.md` che
    leaks, swallowed errors, or unrelated edits.
 9. **Versioning Hygiene**: If the repo uses root `VERSION`, verify `VERSION`, `CHANGELOG.md`,
    and all `AGENTS.md` `## Versioning` mirrors match and reflect the issue's bump kind (or
-   will be rolled via `bump-version.mjs` cleanly).
+   will be rolled via `bump-version.mjs` cleanly). When `CHANGELOG.md` entries exist under
+   `### Features` or `### Bug Fixes`, verify they use plain, non-technical end-user language
+   with zero internal implementation, CI, or infrastructure leaks, and that internal-only
+   changes live under `### Internal`.
 10. **Stale Test Hygiene**: Confirm out-of-date assertions/robots were updated rather than
     skipped or weakened, and flag any orphaned BDD step files, unreferenced test helpers,
     skipped/dead tests, or tests for removed behavior left behind by the diff.
