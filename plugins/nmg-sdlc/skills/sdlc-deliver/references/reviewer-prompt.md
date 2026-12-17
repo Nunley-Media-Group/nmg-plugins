@@ -42,6 +42,13 @@ the universal anti-slop delivery bar below, and the repository's `REVIEW.md` che
 10. **Stale Test Hygiene**: Confirm out-of-date assertions/robots were updated rather than
     skipped or weakened, and flag any orphaned BDD step files, unreferenced test helpers,
     skipped/dead tests, or tests for removed behavior left behind by the diff.
+11. **Design Reference & Token Fidelity (Stitch / `DESIGN.md`, when present)**: When the
+    issue includes `## Design Reference` or Stitch Canvas URLs, inspect the fetched `DESIGN.md`
+    and target screen HTML (`stitch-design-ref.mjs` scratch outputs, or committed local fallback)
+    against the diff. Report mismatches in layout hierarchy, color/spacing/typography tokens,
+    component structure, expanded/collapsed state variants, or light/dark parity as `Important`.
+    Skip cleanly when the issue has no design reference; note explicitly if `stitch` CLI was
+    unavailable/unauthenticated and only local fallback or code review was possible.
 
 ## Output Format
 

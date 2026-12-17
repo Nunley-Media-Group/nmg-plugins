@@ -67,6 +67,31 @@ Never blindly capture screenshots or recordings and move on:
   API/container logs, debug-vs-release entitlement parity) and confirm zero silent errors.
 - Record concrete evidence for every `AC1..ACk` tied to the current HEAD commit.
 
+### Stitch Canvas & `DESIGN.md` Visual Parity (When Issue Has `## Design Reference`)
+
+Only applies when the target issue includes a `## Design Reference` section or Stitch Canvas URLs
+(`https://stitch.google.com/projects/...`); non-UI issues bypass this check completely:
+- **Fetch into scratch storage**: Run `node "<plugin-root>/scripts/stitch-design-ref.mjs" --project . --issue <N>`
+  (writes `DESIGN.md`, target screen HTML, and sibling assets into a scratch directory outside the
+  repo working tree; never leave downloaded `.html` files in the repo root).
+- **Dual-path mockup comparison**:
+  - **Canvas (`DESIGN_V2`) screens** (which store HTML via `sourceUri` rather than pre-rendered PNGs):
+    render the fetched screen HTML locally (`stitch serve -p <projectId>` or headless browser render
+    against the scratch directory with fetched sibling assets) and visually inspect the rendered
+    mockup side-by-side against live iOS, Android, or browser screenshots/video frames. If external
+    CDN or headless rendering times out once, do not retry in a loop — fall back cleanly to
+    comparing live screenshots against `DESIGN.md` tokens and the screen HTML/CSS layout structure,
+    and note the render fallback in the PR evidence.
+  - **Classic Stitch screens**: compare live captures against the downloaded PNG screenshot
+    (`stitch download screen --html --image --output <scratch>`) and HTML.
+- **What to verify**: placement, spacing, contrast, typography/color tokens, expanded/collapsed
+  interactive states, and light/dark mode parity. Record concrete visual-parity evidence per AC in
+  the PR's `Acceptance Criteria → Verification Evidence` table.
+- **When `stitch` CLI is unavailable or unauthenticated**: Fall back to any committed local
+  `DESIGN.md` or mockup snapshots in the repo, never fabricate visual parity, record a clear
+  warning in the PR `Verification Summary` and evidence notes, and allow auto-merge when Tier 1,
+  fresh-context review, and applicable non-Stitch Tier 2 live checks pass.
+
 ## Stale Test Cleanup Sweep
 
 Before requesting review, sweep touched and adjacent test suites so tests stay aligned with

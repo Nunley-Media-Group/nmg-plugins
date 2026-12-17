@@ -36,8 +36,8 @@ codex plugin add nmg-sdlc@nmg-plugins
 
 | Skill | Purpose |
 | --- | --- |
-| `sdlc-deliver` | Freeflow delivery for *"all issues for feature X"*, `#N #M`, `#N`, or current branch — enforces multi-layer BDD/unit tests, live Tier 2 proof, inspected visual/log evidence, fresh-context review against `REVIEW.md`, label-driven `bump-version.mjs`, and auto-merge (failing closed if Tier 2 cannot run on the host). |
-| `sdlc-draft-issue` | Repo-grounded interview → `enhancement` or `bug` GitHub issues with Given/When/Then ACs and official REST `blocked-by` edges. |
+| `sdlc-deliver` | Freeflow delivery for *"all issues for feature X"*, `#N #M`, `#N`, or current branch — enforces multi-layer BDD/unit tests, live Tier 2 proof, inspected visual/log evidence (including optional Google Stitch Canvas & `DESIGN.md` fidelity audits), fresh-context review against `REVIEW.md`, label-driven `bump-version.mjs`, and auto-merge (failing closed if Tier 2 cannot run on the host). |
+| `sdlc-draft-issue` | Repo-grounded interview → `enhancement` or `bug` GitHub issues with Given/When/Then ACs, optional Google Stitch `## Design Reference` metadata for UI issues, and official REST `blocked-by` edges. |
 | `sdlc-onboard` | Scaffolds minimal `AGENTS.md` + `REVIEW.md` on new repos, or upgrades existing repositories to v6 by distilling useful steering and cleaning up legacy artifacts. |
 | `sdlc-retro` | Prune-first hygiene: trims stale/redundant rules from `AGENTS.md` and `REVIEW.md`, then extracts 1–3 high-signal rules from recent merged PRs. |
 
@@ -47,3 +47,4 @@ Target repos use plain Markdown:
 - **`AGENTS.md`** (≤ 150 lines): Thin routing manifest, verification tiers, `/learn` routing rule, and optional `## Versioning` mirror table. (Claude Code v2.1.277+, Antigravity, and Codex all read `AGENTS.md` natively when no `CLAUDE.md` exists.)
 - **`REVIEW.md`** (≤ 120 lines / ≤ 30 rules): Defect-class checklist loaded on demand during fresh-context code review.
 - **`VERSION` + `CHANGELOG.md`** (optional): Driven automatically by `scripts/bump-version.mjs` (`bug` → patch, `enhancement`/unmatched → minor, explicit-only major).
+- **Google Stitch Canvas & `DESIGN.md`** (optional, UI issues only): Issues with `## Design Reference` or Stitch Canvas URLs use `scripts/stitch-design-ref.mjs` to fetch `DESIGN.md` and screen HTML into scratch storage for fresh-context design review and Tier 2 side-by-side visual parity (non-UI issues skip cleanly; missing/unauthenticated `stitch` CLI falls back to local `DESIGN.md` and warns in the PR summary without blocking auto-merge).

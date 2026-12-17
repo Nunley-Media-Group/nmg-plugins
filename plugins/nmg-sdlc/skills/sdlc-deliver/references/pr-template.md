@@ -12,7 +12,7 @@ Closes #<N>
 
 | AC | Criterion | Proof (Test / Live Run / Artifact) |
 | --- | --- | --- |
-| AC1 | <criterion summary> | `<exact command or scenario>` — passed at `<short-sha>` |
+| AC1 | <criterion summary> | `<exact command or scenario; include Stitch mockup visual-parity check when applicable>` — passed at `<short-sha>` |
 
 ## Verification Summary
 - **Tier 1 & Diff Hygiene**: `<commands>` + `run-hooks.mjs --hook verify:tier1` — passed
@@ -21,5 +21,6 @@ Closes #<N>
 - **Fresh-Context Review Stamp**: `PASS` at `<short-sha>` (via `run-hooks.mjs --record-review --verdict PASS`)
 - **Tier 2**: `<live stack / simulator / browser case, or "N/A — <reason>">` (note if unrunnable on cloud host; do not auto-merge)
 - **Visual / Log Inspection**: `<screenshots/video reviewed + crash/error logs clean, or N/A>`
+- **Design Reference / Stitch Parity**: `<verified against Stitch project <id> (nodes: <ids>) & DESIGN.md, warning: stitch CLI unavailable/unauthenticated (<local fallback used | skipped>), or N/A (non-UI issue)>`
 - **Version**: `<X.Y.Z>` (`<patch|minor|major>`) or `N/A (no VERSION file)`
 ```

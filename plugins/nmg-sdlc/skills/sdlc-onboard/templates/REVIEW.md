@@ -26,5 +26,8 @@ Cap **Nits** at 5 per review with clear fixes.
   that fail on staggered or unmigrated rollouts.
 - **Runtime boundary proof**: New/changed HTTP, DB, UI, or native boundaries are scheduled/verified
   live in Tier 2 (and screenshots/videos/crash logs inspected when visual).
+- **Design reference parity (when present)**: When an issue includes `## Design Reference` or Stitch
+  Canvas URLs, audit tokens, layout hierarchy, component states, and light/dark parity against
+  `DESIGN.md` and referenced screen HTML.
 - **Injected test dependencies**: Tests sandbox env, clock, filesystem, git, and external processes.
 - **Evidence**: Cite exact `file:line` for every finding.
