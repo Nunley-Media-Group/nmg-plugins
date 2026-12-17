@@ -29,6 +29,13 @@ Resolve scripts relative to this plugin root (`<plugin-root>` = parent of `skill
   (derive `owner/repo` from `git remote get-url origin`; avoid GraphQL/`gh issue view`).
 - Read the repo's `AGENTS.md` (plus scoped subdir `AGENTS.md` in touched areas),
   `REVIEW.md`, `.agents/sdlc-hooks.json` (if present), and optional `steering/test-selection.md`.
+- **Optional Stitch Design Reference**: If the issue body contains a `## Design Reference`
+  section or Stitch Canvas URLs (`https://stitch.google.com/projects/...`), run
+  `node "<plugin-root>/scripts/stitch-design-ref.mjs" --project . --issue <N>` (or `--issue-body <path>`)
+  to fetch `DESIGN.md`, target screen HTML, and sibling assets into scratch storage outside the
+  repo working tree. Issues without a Design Reference short-circuit immediately (`no_design_ref`).
+  If `stitch` CLI is unavailable or unauthenticated (`unavailable` / `unauthenticated`), use any
+  committed local `DESIGN.md` fallback and record a non-blocking warning in the PR Verification Summary.
 - **Versioning & onboarding conflict preflight**: If a root `VERSION` file exists,
   check whether `AGENTS.md` lacks a `## Versioning` table, explicitly forbids PR
   version bumps (e.g. legacy `changes/*.md` fragment workflows), or a shadowing
@@ -71,7 +78,8 @@ architectural, resilience, and rollout defects are fixed before running simulato
    any emitted `instruction` context into the reviewer prompt.
 2. Dispatch an independent read-only reviewer over `git diff <base>...HEAD` using
    [reviewer-prompt.md](references/reviewer-prompt.md) against the issue's ACs, the universal
-   anti-slop delivery bar, and repo `REVIEW.md`.
+   anti-slop delivery bar, repo `REVIEW.md`, and (when present) the fetched Stitch `DESIGN.md`
+   and target screen HTML from `stitch-design-ref.mjs` (or committed local fallback).
 3. Fix any valid findings, re-run Tier 1, and re-run delta review until `Verdict: PASS`.
 4. Commit clean reviewed code (if dirty) and record the `HEAD`-bound review stamp:
    `node "<plugin-root>/scripts/run-hooks.mjs" --project . --record-review --verdict PASS`
@@ -87,7 +95,12 @@ architectural, resilience, and rollout defects are fixed before running simulato
    treat mocked unit tests alone as boundary proof.
 3. **Capture & Self-Inspect Evidence**: For UI, mobile, web, or head-unit changes, capture
    real screenshots and/or screen recordings and **actively inspect the images, video frames,
-   and runtime/crash logs** before claiming done.
+   and runtime/crash logs** before claiming done. When the issue includes a `## Design Reference`
+   and Stitch artifacts are available, compare live captures side-by-side against the referenced
+   Stitch mockup(s) (render Canvas HTML locally via `stitch serve` / headless capture, falling
+   back to `DESIGN.md` + screen HTML/CSS layout inspection if CDN/render fails, or use downloaded
+   classic PNGs) across placement, spacing, contrast, expanded/collapsed states, and light/dark
+   parity, and record explicit visual-parity evidence in the PR `AC → Verification Evidence` table.
 4. **Tier 3 (only if requested or pre-release)**: Full multi-platform / full E2E suite.
 5. Run `after:verify:tier2` hooks if configured. If Tier 2 required any code fix, re-run Tier 1,
    delta fresh-context review (`--record-review --verdict PASS`), and Tier 2.
@@ -119,7 +132,10 @@ architectural, resilience, and rollout defects are fixed before running simulato
    - **Fail closed on missing Tier 2 or `unrunnable` hooks (exit `3`)**: If required Tier 2 proof
      or platform-mismatched hooks could not run on this host, **do not auto-merge** — leave the PR
      open, list the unrunnable items in the PR Evidence table, and prompt the user to run them on
-     a supported host.
+     a supported host. (By contrast, if only live `stitch` CLI access is unavailable/unauthenticated,
+     record a clear warning in the PR `Verification Summary` and evidence notes without fabricating
+     visual parity; auto-merge remains allowed when Tier 1, review, and applicable non-Stitch Tier 2
+     checks pass.)
    - Run `after:merge` hooks if configured. If `origin/main` advances while open and conflicts in
      version/CHANGELOG files, merge/rebase `origin/main`, re-run `bump-version.mjs` cleanly,
      re-stamp `before:pr`, push, and merge.

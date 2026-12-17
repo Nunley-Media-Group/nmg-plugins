@@ -19,6 +19,16 @@ GitHub `blocked-by` edges instead).
 
 [Repository-grounded summary of existing behavior, relevant files, and the gap.]
 
+## Design Reference
+<!-- Optional — include only for UI/frontend issues with Stitch Canvas mockups or DESIGN.md; omit completely for non-UI issues. Resolve URLs with `stitch url project` / `stitch url node`. -->
+
+- **Stitch Project**: [<Project Title>](https://stitch.google.com/projects/<projectId>) (`<projectId>`)
+- **DESIGN.md**: `DESIGN.md` (Stitch project file and/or committed repo path)
+
+| Node / Screen ID | Title / State Variant | Canvas Link |
+| --- | --- | --- |
+| `<node_id>` | [Screen title, e.g. Initial Load / Collapsed State / Dark Mode] | [Open in Stitch Canvas](https://stitch.google.com/projects/<projectId>?node-id=<node_id>) |
+
 ## Acceptance Criteria
 
 ### AC1: [Observable happy path]

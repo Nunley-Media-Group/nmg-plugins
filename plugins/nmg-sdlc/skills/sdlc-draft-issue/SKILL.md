@@ -29,12 +29,20 @@ Turn a rough need or bug report into implementation-ready GitHub issue(s) so
    no milestone).
 5. **Focused interview**: Ask only about undiscoverable product behavior, edge
    cases, and adjacent software scope (2–4 options per question, recommended
-   option first).
+   option first). For UI/frontend issues, ask whether a Google Stitch Canvas
+   project, target screen/node mockups, or `DESIGN.md` already exists.
 6. **Draft & confirm**:
    - Fill [feature-template.md](references/feature-template.md) or
      [bug-template.md](references/bug-template.md) with observable
      Given/When/Then `AC1..ACk`, `FR1..FRn`, `Out of Scope`, and bounded
      `Technical Notes` (no code dumps, no manual `Depends on` text in bodies).
+   - **Optional `## Design Reference` (UI/frontend issues only)**: When the issue
+     has Stitch Canvas mockups, a linked Stitch project, or a `DESIGN.md`,
+     populate `## Design Reference` with the Stitch `projectId`, target
+     screen/node IDs (and state variants/titles), clickable Stitch Canvas URLs
+     resolved via `stitch url project <id>` / `stitch url node <node-id> --project <id>`
+     (never guess URLs), and optional `DESIGN.md` reference. Omit
+     `## Design Reference` completely on non-UI issues.
    - Present the complete draft issue(s) and proposed `blocked-by` edges for
      user approval before mutating GitHub.
 7. **Publish via REST API only & run `after:draft`**:

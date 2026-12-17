@@ -33,6 +33,16 @@ cause in the repo, and keep bodies free of manual dependency lines.
 | **OS / Platform** | [only when relevant to reproduction] |
 | **Version / Commit** | [relevant version or commit] |
 
+## Design Reference
+<!-- Optional — include only for UI/frontend bugs with Stitch Canvas mockups or DESIGN.md; omit completely for non-UI bugs. Resolve URLs with `stitch url project` / `stitch url node`. -->
+
+- **Stitch Project**: [<Project Title>](https://stitch.google.com/projects/<projectId>) (`<projectId>`)
+- **DESIGN.md**: `DESIGN.md` (Stitch project file and/or committed repo path)
+
+| Node / Screen ID | Expected Screen / State | Canvas Link |
+| --- | --- | --- |
+| `<node_id>` | [Expected visual state from Stitch Canvas] | [Open in Stitch Canvas](https://stitch.google.com/projects/<projectId>?node-id=<node_id>) |
+
 ## Acceptance Criteria
 
 ### AC1: Bug Is Fixed
