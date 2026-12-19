@@ -2,11 +2,9 @@
 
 import { parseArgs } from 'node:util';
 import { createDependencyClient, readBlockedBy } from './gh-issue-deps.mjs';
-import { defaultRun, ghRestJson, isCliEntry } from './lib/github-rest.mjs';
+import { defaultRun, fetchOpenIssues, isCliEntry, paginateGitHubRest } from './lib/github-rest.mjs';
 
 export const READY_SET_UNAVAILABLE = 'ready_set_unavailable';
-const PAGE_SIZE = 100;
-const MAX_PAGES = 50;
 
 class ReadySetError extends Error {
   constructor(message) {
@@ -15,49 +13,15 @@ class ReadySetError extends Error {
   }
 }
 
-function paginateRest(client, pathWithoutQuery, description) {
-  const rows = [];
-  for (let page = 1; page <= MAX_PAGES; page += 1) {
-    const chunk = ghRestJson(
-      client.cwd,
-      ['--method', 'GET', pathWithoutQuery, '-f', 'state=open', '-f', `per_page=${PAGE_SIZE}`, '-f', `page=${page}`],
-      { run: client.run, description: `${description} (page ${page})` },
-    );
-    if (!Array.isArray(chunk)) throw new ReadySetError(`${description} returned non-array`);
-    rows.push(...chunk);
-    if (chunk.length < PAGE_SIZE) return rows;
-  }
-  throw new ReadySetError(`${description} exceeded ${MAX_PAGES} pages`);
-}
-
 /**
  * List open GitHub issues (excluding pull requests) using REST only.
  */
 export function listOpenIssues(client) {
-  let rows;
   try {
-    rows = paginateRest(client, `repos/${client.repository}/issues`, 'Open issues');
+    return fetchOpenIssues({ cwd: client.cwd, repository: client.repository, run: client.run });
   } catch (error) {
     throw new ReadySetError(error.message);
   }
-  const issues = [];
-  for (const row of rows) {
-    if (row?.pull_request) continue;
-    if (!Number.isSafeInteger(row?.number) || row.number <= 0 || typeof row?.title !== 'string') {
-      throw new ReadySetError('Open issues response contained an invalid issue row');
-    }
-    const labels = Array.isArray(row.labels)
-      ? row.labels.map((label) => (typeof label === 'string' ? label : label?.name)).filter(Boolean)
-      : [];
-    issues.push({
-      number: row.number,
-      title: row.title,
-      body: typeof row.body === 'string' ? row.body : '',
-      labels,
-      milestone: typeof row.milestone?.title === 'string' ? row.milestone.title : null,
-    });
-  }
-  return issues.sort((a, b) => a.number - b.number);
 }
 
 /**
@@ -66,7 +30,12 @@ export function listOpenIssues(client) {
 export function listInFlightIssueNumbers(client) {
   let prs;
   try {
-    prs = paginateRest(client, `repos/${client.repository}/pulls`, 'Open pull requests');
+    prs = paginateGitHubRest({
+      cwd: client.cwd,
+      run: client.run,
+      pathWithoutQuery: `repos/${client.repository}/pulls`,
+      description: 'Open pull requests',
+    });
   } catch (error) {
     throw new ReadySetError(error.message);
   }
