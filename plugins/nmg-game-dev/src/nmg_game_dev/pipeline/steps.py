@@ -271,6 +271,9 @@ def settings_hash(step: StepName, request: FinalizeRequest, budgets: str) -> str
             "export_root": str(request.export_root),
             "collision_version": _COLLISION_VERSION,
         }
+        settings["material_variants"] = material_variants_fingerprint(
+            request.material_variants_path
+        )
     else:
         raise ValueError(f"{step} is a per-clip step and has no whole-step settings hash")
     return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
