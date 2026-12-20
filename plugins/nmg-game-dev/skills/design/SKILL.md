@@ -29,8 +29,9 @@ in `docs/design-contract.md`.
    `uv run --project "${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-<plugin-root>}}" python -m nmg_game_dev.design scaffold [NAME ...]`
    Relay every line it prints, verbatim and in order, including `unchanged` and `skipped` lines.
 3. Report the outcome from the exit code. Exit 0: every item was created, unchanged, or skipped. Exit
-   1: name each `error` line (`design.unknown_entry`, `design.scaffold_failed`,
-   `design.unknown_reference`, or `design.godot_project_missing`), then stop.
+   1: name each `error` line (`design.unknown_entry`, `design.mission_runtime_missing`,
+   `design.scaffold_failed`, `design.unknown_reference`, or `design.godot_project_missing`), then
+   stop.
 
 Add `--project <dir>` to either command only when the developer names another project directory. The
 default root is `${PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-.}}` (current directory). Scaffold never overwrites an existing file.
@@ -61,6 +62,9 @@ retry a failed item, and do not edit `backlog.json` by hand.
   missing design file, then rerun sync.
 - `design.dir_missing`: `docs/design/` does not exist. Run `/onboard-consumer` to create it, or create
   the folder, add the design docs, then rerun sync.
+- `design.mission_runtime_missing`: a mission `.tres` sets `runtime_scene` to a `res://` path with
+  no file under `game/`. The mission is not marked `implemented`, and the other items still run. Fix
+  `runtime_scene` or add the scene file, then rerun scaffold.
 - `design.scaffold_failed`: writing the file for one item failed. The line names the asset and the
   error. Fix the cause, then rerun scaffold. Items that were created on the earlier run report
   `unchanged`, and the failed item runs again.
@@ -72,5 +76,5 @@ retry a failed item, and do not edit `backlog.json` by hand.
 
 ## Test fixtures
 
-- `tests/bdd/features/design.feature` (SCN001 to SCN008), bound in `tests/bdd/test_design_bdd.py`.
+- `tests/bdd/features/design.feature` (SCN001 to SCN010), bound in `tests/bdd/test_design_bdd.py`.
 - `tests/unit/design/test_cli.py`: the report lines and exit codes for sync and scaffold.

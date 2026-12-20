@@ -30,6 +30,7 @@ backlog is written once, in a ``finally``, so the entries that did scaffold stay
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
@@ -49,7 +50,12 @@ SCAFFOLD_TYPES: Final = ("region", "mission", "system")
 SCAFFOLD_FAILED: Final = "design.scaffold_failed"
 UNKNOWN_REFERENCE: Final = "design.unknown_reference"
 UNKNOWN_ENTRY: Final = "design.unknown_entry"
+MISSION_RUNTIME_MISSING: Final = "design.mission_runtime_missing"
 PROJECT_MISSING: Final = "design.godot_project_missing"
+_SECTION_HEADER: Final = re.compile(r"^\[(\w+)([^\]]*)\]$")
+_RESOURCE_ID: Final = re.compile(r'\bid="([^"]+)"')
+_RESOURCE_REF: Final = re.compile(r'^(ExtResource|SubResource)\("([^"]+)"\)$')
+_ASSIGNMENT: Final = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$")
 GAME_DIR: Final = "game"
 MISSION_SCRIPT: Final = "res://addons/nmg_game_dev/nmg_mission_definition.gd"
 VARIANT_SCENE_SCRIPT: Final = "res://addons/nmg_game_dev/nmg_variant_scene.gd"
@@ -185,12 +191,22 @@ def run_scaffold(
                 )
                 continue
             shown = f"{GAME_DIR}/{target_path(entry).as_posix()}"
+            target = game / target_path(entry)
             try:
-                created = _write_new(
-                    game / target_path(entry), _render(entry, game, asset_names, terrains)
-                )
+                created = _write_new(target, _render(entry, game, asset_names, terrains))
             except OSError as error:
                 _record_failure(report, entry, f"{shown}: {error}")
+                continue
+            if entry.type == "mission" and not created:
+                status, missing_scene = _inspect_mission_runtime(target, game, entry.status)
+                if missing_scene is not None:
+                    if status is not None:
+                        marked[entry.asset_name] = status
+                    _record_failure(report, entry, missing_scene, MISSION_RUNTIME_MISSING)
+                    continue
+                if status is not None:
+                    marked[entry.asset_name] = status
+                report.lines.append(ScaffoldLine("unchanged", entry.type, entry.asset_name, shown))
                 continue
             marked[entry.asset_name] = "scaffolded"
             report.lines.append(
@@ -364,7 +380,10 @@ def mission_resource(entry: Entry, names: Mapping[str, str]) -> str:
         f"act = {int(entry.fields.get('act', 0))}\n"
         f"region = {_string_name(region_name)}\n"
         f"depends_on = Array[StringName]([{depends_literal}])\n"
-        f"design_doc_path = {godot_string(entry.source)}",
+        f"design_doc_path = {godot_string(entry.source)}\n"
+        'runtime_scene = ""\n'
+        "runtime = null\n"
+        "rewards = Array[Resource]([])",
     ]
     return "\n\n".join(blocks) + "\n"
 
@@ -398,6 +417,101 @@ def audio_system_script(entry: Entry) -> str:
         "func _init() -> void:\n"
         f'\ttable = load("res://systems/{entry.asset_name}/{TABLE_NAME}") as NmgAudioTable\n'
     )
+
+
+def _inspect_mission_runtime(
+    path: Path, game: Path, previous_status: str
+) -> tuple[str | None, str | None]:
+    """Read an existing mission ``.tres`` as text and derive its status (#321 AC6-AC9).
+
+    Returns ``(new_status, missing_runtime_scene)``. Unreadable or unparseable files return
+    ``(None, None)`` so the caller reports ``unchanged`` without altering status.
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None, None
+    parsed = _parse_tres_sections(text)
+    if parsed is None:
+        return None, None
+    ext_ids, sub_ids, resource_fields = parsed
+    has_scene = False
+    if "runtime_scene" in resource_fields:
+        raw_scene = resource_fields["runtime_scene"]
+        try:
+            decoded = json.loads(raw_scene)
+        except ValueError:
+            return None, None
+        if not isinstance(decoded, str):
+            return None, None
+        runtime_scene = decoded.strip()
+        if runtime_scene:
+            if not _res_file_exists(game, runtime_scene):
+                demoted = "scaffolded" if previous_status == "implemented" else None
+                return demoted, runtime_scene
+            has_scene = True
+    has_runtime = False
+    if "runtime" in resource_fields:
+        raw_runtime = resource_fields["runtime"]
+        if raw_runtime == "null":
+            has_runtime = False
+        else:
+            ref = _RESOURCE_REF.fullmatch(raw_runtime)
+            if ref is None:
+                return None, None
+            kind, ref_id = ref.groups()
+            has_runtime = ref_id in (ext_ids if kind == "ExtResource" else sub_ids)
+    return ("implemented" if (has_scene or has_runtime) else "scaffolded"), None
+
+
+def _parse_tres_sections(
+    text: str,
+) -> tuple[set[str], set[str], dict[str, str]] | None:
+    """Return ``(ext_ids, sub_ids, resource_fields)`` for a Godot text resource, or ``None``."""
+    lines = text.splitlines()
+    first = next((line.strip() for line in lines if line.strip()), "")
+    if not first.startswith("[gd_resource"):
+        return None
+    ext_ids: set[str] = set()
+    sub_ids: set[str] = set()
+    resource_fields: dict[str, str] = {}
+    section: str | None = None
+    saw_resource = False
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith(";"):
+            continue
+        header = _SECTION_HEADER.fullmatch(stripped)
+        if header:
+            section = header.group(1)
+            attrs = header.group(2)
+            id_match = _RESOURCE_ID.search(attrs)
+            if section == "ext_resource" and id_match:
+                ext_ids.add(id_match.group(1))
+            elif section == "sub_resource" and id_match:
+                sub_ids.add(id_match.group(1))
+            elif section == "resource":
+                saw_resource = True
+            continue
+        if section == "resource":
+            assignment = _ASSIGNMENT.fullmatch(stripped)
+            if assignment:
+                resource_fields[assignment.group(1)] = assignment.group(2).strip()
+    if not saw_resource:
+        return None
+    return ext_ids, sub_ids, resource_fields
+
+
+def _res_file_exists(game: Path, res_path: str) -> bool:
+    """Return True when ``res_path`` is a ``res://`` path naming a file inside ``game``."""
+    if not res_path.startswith("res://"):
+        return False
+    rel = res_path.removeprefix("res://")
+    if not rel:
+        return False
+    game_root = game.resolve()
+    target = (game / rel).resolve()
+    return target.is_file() and game_root in target.parents
 
 
 def _string_name(value: str) -> str:
