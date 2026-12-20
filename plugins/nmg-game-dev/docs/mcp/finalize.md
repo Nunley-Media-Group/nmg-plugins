@@ -29,6 +29,7 @@ bake, variant, or export for longer than the 180 s Blender MCP timeout.
 | `import_audio` | `file`, `name`, `kind` (`sfx` or `music`), optional `loop`, `max_seconds`, `loudness_lufs`, `loop_crossfade_ms`, `finish` | The audio import result, with `refreshed_tables`. See [elevenlabs.md](elevenlabs.md) |
 | `refresh_audio_table` | optional `project` (default `CLAUDE_PROJECT_DIR`, else the working directory) | `{"refreshed_tables": [...]}`, the project-relative Audio name tables whose text changed. See [refresh_audio_table](#refresh_audio_table-237) |
 | `game_screenshot` | `path`, optional `after` (0 to 60 seconds, default 3), optional `options` (launch options for the game) | `{"path", "width", "height"}` for the saved PNG. See [game_screenshot](#game_screenshot-251) |
+| `get_provider_config` | optional `project` (default `PROJECT_DIR`, then `CLAUDE_PROJECT_DIR`, else working directory) | `{"version", "defaults", "options", "allowed", "sources"}`, or `error` (`providers.config_invalid`, `providers.unknown_role`, `providers.unknown_provider`) |
 
 `material_variants_path` names the asset's `<Name>.material-variants.json` declaration. Without it, a
 `--blend` run uses the file beside the blend when one exists. A session run has no blend, so it declares

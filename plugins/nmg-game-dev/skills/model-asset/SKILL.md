@@ -19,6 +19,20 @@ real-world size; no per-asset recipe applies. Rules that hold for every asset li
 
 ## Flow
 
+Before creating a **new** 3D asset, resolve the project's `models_3d` provider via
+`get_provider_config` or `python -m nmg_game_dev.providers resolve --role models_3d` (passing
+`--override blender` or `--override meshy` when the developer's prompt explicitly asks for a
+different provider). Never modify `nmg-providers.json` for a per-request override.
+
+- When creating a **new** 3D asset and `models_3d` resolves to `"meshy"` (not overridden to
+  Blender), generate the initial collection with the `meshy` MCP (`generate_model`, failing cleanly
+  with `meshy.api_key_missing` remediation if `MESHY_API_KEY` is unset), then continue with steps
+  5–8 (spatial inspection, multi-view render review, and the fix/refinement loop in Blender).
+- When the developer's prompt explicitly overrides `"meshy"` to Blender, or `"blender"` to Meshy,
+  honor that substitution for this request only without modifying `nmg-providers.json`.
+- When editing an **existing** asset's geometry or materials in Blender, continue editing directly
+  in Blender unless the developer explicitly asks to retexture via Meshy (`retexture_model`).
+
 Run these steps in order. No step waits for approval: when a check fails, fix it and continue on
 your own judgment. Stop only when the final presentation is written.
 
@@ -111,3 +125,6 @@ written in headless Blender.
   `render_review`.
 - `mcp.blender.unreachable` → The Blender MCP cannot be reached. Run `scripts/start-blender-mcp.sh`,
   then rerun the step that failed.
+- `meshy.api_key_missing` → `models_3d` resolved to `"meshy"` (or was overridden to Meshy), but
+  `MESHY_API_KEY` is not set. Add `MESHY_API_KEY=<key>` to the project's git-ignored `.env`, or
+  rerun with an explicit Blender override for this asset.

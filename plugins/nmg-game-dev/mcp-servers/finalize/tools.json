@@ -163,6 +163,17 @@
         },
         "required": ["category", "collection"]
       }
+    },
+    {
+      "name": "get_provider_config",
+      "description": "Return the effective merged project provider routing configuration from nmg-providers.json layered with optional git-ignored nmg-providers.local.json, falling back to built-in defaults when neither file exists. project defaults to PROJECT_DIR, then CLAUDE_PROJECT_DIR, else the working directory. Returns {version, defaults, options, allowed, sources}, or an error object with providers.config_invalid, providers.unknown_role, or providers.unknown_provider.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {"type": ["string", "null"], "description": "The consumer project root containing optional nmg-providers.json. Defaults to PROJECT_DIR, CLAUDE_PROJECT_DIR, else the working directory."}
+        },
+        "required": []
+      }
     }
   ]
 }

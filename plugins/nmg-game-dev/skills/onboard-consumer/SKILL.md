@@ -21,23 +21,55 @@ from the previous engine target to Godot, use `/convert-to-godot`, which runs th
 
 ## Flow
 
-1. **Choose the texture models disk.** Unless `NMG_SDLC_AUTOPILOT=1`:
-   - Run `uv run --project "${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-<plugin-root>}}" python -m nmg_game_dev.onboard volumes`.
-   - Keep the volumes with `fits_models: true` (at least 60 GiB free). If none qualify, say so and stop.
-   - Ask the developer directly (or with your question tool if available) which qualifying volume should hold the models. Put the
-     one with the most free space first and mark it recommended.
-   - The models directory is `<chosen mount>/nmg-texture-models`.
+1. **Choose default providers per creative role.** Unless `NMG_SDLC_AUTOPILOT=1`:
+   - Run `uv run --project "${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-<plugin-root>}}" python -m nmg_game_dev.providers show --project "${PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-.}}"`.
+   - If `nmg-providers.json` does **not** exist yet, interview the developer for the default provider
+     for each of the six creative roles:
+     - `textures`: `nano-banana` | `local-mflux` | `procedural`
+     - `art_2d`: `nano-banana` | `local-mflux`
+     - `music`: `lyria` | `elevenlabs` | `none`
+     - `sfx`: `elevenlabs` | `none`
+     - `speech`: `elevenlabs` | `none`
+     - `models_3d`: `blender` | `meshy`
+   - When `lyria` is chosen, ask for `options.lyria.surface` (`gemini` | `flow`). When `local-mflux`
+     is chosen, optionally ask for `options.local-mflux.model` (`flux2-klein-4b` | `z-image-turbo`).
+   - Pass the selected object as `--providers '<json>'` to the install command below so it writes
+     `nmg-providers.json` (`providers_config: installed`).
+   - If `nmg-providers.json` **already exists**, display the current effective defaults and ask
+     whether to keep them or change any role. Pass `--providers '<json>'` only when the developer
+     chooses changes; otherwise omit `--providers` so the existing file is preserved
+     (`providers_config: unchanged`).
+   - Developers may also keep personal overrides in git-ignored `nmg-providers.local.json` (added
+     to `.gitignore` by onboarding). Never store API keys or billing credentials in either file.
 
-   Under `NMG_SDLC_AUTOPILOT=1`, use `TEXTURE_GEN_MODELS_DIR` without asking. If it is unset, the
-   install stops with `onboard.models_dir_missing`. Show that remediation and stop.
+   Under `NMG_SDLC_AUTOPILOT=1`, do not prompt. Omit `--providers` unless explicitly supplied, so
+   onboarding writes default `nmg-providers.json` on a fresh consumer or preserves an existing one.
 
-2. **Run the install.** From the consumer root:
-   `uv run --project "${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-<plugin-root>}}" python -m nmg_game_dev.onboard install --consumer "${PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-.}}" --models-dir <models dir>`
+2. **Choose whether to install local `mflux` models and select the disk.**
+   - If neither `textures` nor `art_2d` defaults to `local-mflux` (and `NMG_SDLC_AUTOPILOT` is
+     unset), ask the developer whether to skip the 60 GiB local `mflux` model install (passing
+     `--skip-local-models`) or still install local models as an on-demand fallback.
+   - When skipping local models, pass `--skip-local-models` to `onboard install`. Preflight then
+     skips `--models-dir`, Apple Silicon, and 60 GiB free-space checks, and `texture_models`,
+     `texture_env`, and `texture_env_local` report `skipped`.
+   - When installing local models (unless `NMG_SDLC_AUTOPILOT=1`):
+     - Run `uv run --project "${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-<plugin-root>}}" python -m nmg_game_dev.onboard volumes`.
+     - Keep the volumes with `fits_models: true` (at least 60 GiB free). If none qualify, say so and stop.
+     - Ask the developer directly (or with your question tool if available) which qualifying volume should hold the models. Put the
+       one with the most free space first and mark it recommended.
+     - The models directory is `<chosen mount>/nmg-texture-models`.
+
+   Under `NMG_SDLC_AUTOPILOT=1` without `--skip-local-models`, use `TEXTURE_GEN_MODELS_DIR` without
+   asking. If it is unset, the install stops with `onboard.models_dir_missing`. Show that remediation
+   and stop.
+
+3. **Run the install.** From the consumer root:
+   `uv run --project "${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-<plugin-root>}}" python -m nmg_game_dev.onboard install --consumer "${PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-.}}" [--providers '<json>' | --providers <path>] [--skip-local-models | --models-dir <models dir>]`
    The Godot project lives in `game/` (`game/project.godot`). Add `--game-dir <folder>` only when the
    project keeps it somewhere else. The detailed copy, link, and merge rules are in
    `references/install-steps.md`.
 
-3. **Relay the report.** Each step prints one line: `<status> <step>: <detail>`. Statuses are
+4. **Relay the report.** Each step prints one line: `<status> <step>: <detail>`. Statuses are
    `installed`, `unchanged`, `drift`, `refreshed`, `conflict`, and `skipped`. Show every line. For each
    `drift`, the report gives the remediation `re-run with --refresh`. `conflict` means onboarding left
    a file of the developer's alone instead of overwriting it: for `precommit_hook`
@@ -45,6 +77,8 @@ from the previous engine target to Godot, use `/convert-to-godot`, which runs th
    remediation is the secret-scan line to add to that hook. Relay that line exactly; the developer
    adds it and re-runs. `skipped` means the step does not apply here or a tool is missing. It is not
    an error:
+   - `texture_models`, `texture_env`, and `texture_env_local` are skipped when `--skip-local-models`
+     is passed.
    - `git_lfs_hooks` and `precommit_hook` are skipped in a folder that is not a git work tree, so
      that consumer has no commit-time secret scan (`/ship` still scans before every build).
      `precommit_hook` is also skipped when the consumer is a subfolder of a larger repository: the
@@ -58,21 +92,26 @@ from the previous engine target to Godot, use `/convert-to-godot`, which runs th
 
    Offer to re-run with `--refresh` when there is drift, and do so only if the developer agrees.
 
-4. **Refresh when asked.** `--refresh` restores drifted framework copies, the framework keys in
+5. **Refresh when asked.** `--refresh` restores drifted framework copies, the framework keys in
    `game/project.godot`, and `game/export_presets.cfg`, and replaces a wrong Blender link. It never
-   touches `nmg-budgets.json` or the project's own `project.godot` keys. Run it only when the
-   developer asks to repair the install.
+   touches `nmg-budgets.json`, an existing `nmg-providers.json` (unless `--providers` is explicitly
+   passed), or the project's own `project.godot` keys. Run it only when the developer asks to repair
+   the install.
 
-5. **Point at the next step.** Once the report is clean, direct the developer to
+6. **Point at the next step.** Once the report is clean, direct the developer to
    `docs/onboarding/index.md`, starting with `first-asset.md`.
 
 ## Failure modes and remediation
 
 - `onboard.game_dir_invalid` → `--game-dir` must be a relative folder inside the consumer, such as
   `game`.
-- `onboard.models_dir_missing` → choose a volume (flow step 1) and re-run with `--models-dir`.
+- `onboard.models_dir_missing` → choose a volume (flow step 2) and re-run with `--models-dir`, or
+  pass `--skip-local-models`.
+- `providers.config_invalid` / `providers.unknown_role` / `providers.unknown_provider` → fix the
+  `--providers` payload or the named config file (`nmg-providers.json` or `nmg-providers.local.json`)
+  using the valid roles and providers listed in the remediation.
 - `onboard.insufficient_disk` → the chosen volume has less than 60 GiB free while a model is
-  missing. Choose another volume. Nothing in the consumer has changed.
+  missing. Choose another volume or pass `--skip-local-models`. Nothing in the consumer has changed.
 - `onboard.unsupported_platform` → the texture models need Apple Silicon macOS. Install the rest on
   this host by re-running with the models already present, or skip the models.
 - `onboard.framework_incomplete` → the framework root is incomplete. Check `PLUGIN_ROOT` / `CLAUDE_PLUGIN_ROOT`

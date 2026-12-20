@@ -42,8 +42,21 @@ from nmg_game_dev.onboard.instructions import upsert_block
 from nmg_game_dev.onboard.lfs import ensure_gitattributes_lfs, ensure_lfs_hooks
 from nmg_game_dev.onboard.report import StepResult
 from nmg_game_dev.onboard.secrets_hook import ensure_precommit_hook, ensure_secret_scanner
-from nmg_game_dev.onboard.settings import merge_antigravity_session_hooks, merge_dotenv, merge_env, merge_session_hooks
+from nmg_game_dev.onboard.settings import (
+    merge_antigravity_session_hooks,
+    merge_dotenv,
+    merge_env,
+    merge_session_hooks,
+)
 from nmg_game_dev.onboard.textures import REQUIRED_FREE_BYTES, install_models, missing_models
+from nmg_game_dev.providers import (
+    CONFIG_FILENAME as PROVIDERS_FILENAME,
+)
+from nmg_game_dev.providers import (
+    format_providers_json,
+    parse_providers_input,
+    save_providers,
+)
 from nmg_game_dev.texture.paths import HF_HOME_NAME, MODELS_DIR_ENV, resolve_project_env
 
 START_SCRIPTS: tuple[str, ...] = ("start-blender-mcp.sh",)
@@ -124,7 +137,7 @@ def _check_framework(framework: Path) -> None:
 
 
 def _check_prerequisites(
-    models_root: Path,
+    models_root: Path | None,
     host: HostFacts,
     free_bytes: FreeBytes,
     which: Which,
@@ -141,7 +154,7 @@ def _check_prerequisites(
             "git-lfs is not on PATH; binary assets cannot be tracked in Git LFS.",
             "Install Git LFS (brew install git-lfs), then re-run onboarding.",
         )
-    if not missing_models(models_root):
+    if models_root is None or not missing_models(models_root):
         return
     if host.system != "Darwin" or host.machine != "arm64":
         raise OnboardError(
@@ -175,12 +188,43 @@ def _design_dir(target: Path) -> StepResult:
     return StepResult("design_dir", "installed", f"created {DESIGN_DIR_REL}/")
 
 
+def _providers_config(
+    target: Path,
+    parsed_providers: dict[str, object] | None,
+) -> StepResult:
+    """Write or preserve ``nmg-providers.json`` (#340 FR4, AC6)."""
+    path = target / PROVIDERS_FILENAME
+    if parsed_providers is None:
+        if path.is_file():
+            return StepResult("providers_config", "unchanged", f"{PROVIDERS_FILENAME} preserved")
+        save_providers(path)
+        return StepResult("providers_config", "installed", f"wrote default {PROVIDERS_FILENAME}")
+    desired = format_providers_json(parsed_providers)
+    existed = path.is_file()
+    if existed:
+        try:
+            current = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            current = ""
+        if current == desired:
+            return StepResult("providers_config", "unchanged", f"{PROVIDERS_FILENAME} is current")
+    defaults = parsed_providers["defaults"]
+    options = parsed_providers["options"]
+    assert isinstance(defaults, dict) and isinstance(options, dict)
+    save_providers(path, defaults=defaults, options=options)
+    if existed:
+        return StepResult("providers_config", "refreshed", f"updated {PROVIDERS_FILENAME}")
+    return StepResult("providers_config", "installed", f"wrote {PROVIDERS_FILENAME}")
+
+
 def run_onboard(
     consumer: Path,
     *,
     framework: Path,
     game_dir: str = DEFAULT_GAME_DIR,
     models_dir: Path | None = None,
+    providers: Mapping[str, object] | Path | str | None = None,
+    skip_local_models: bool = False,
     refresh: bool = False,
     env: Mapping[str, str] | None = None,
     run: Runner = default_run,
@@ -204,7 +248,8 @@ def run_onboard(
             "Pass --consumer with the project root.",
         )
     game_rel = resolve_game_dir(game_dir)
-    models_root = resolve_models_dir(models_dir, env_map, target)
+    parsed_providers = parse_providers_input(providers) if providers is not None else None
+    models_root = None if skip_local_models else resolve_models_dir(models_dir, env_map, target)
     _check_framework(framework)
     _check_prerequisites(models_root, facts, free_bytes, which)
 
@@ -252,6 +297,7 @@ def run_onboard(
         )
     )
     results.append(_design_dir(target))
+    results.append(_providers_config(target, parsed_providers))
     for filename, create in (("AGENTS.md", True), ("CLAUDE.md", False)):
         block = upsert_block(f"agent_instructions:{filename}", target / filename, create=create)
         if block is not None:
@@ -282,27 +328,33 @@ def run_onboard(
     results.append(find_godot("godot_binary", env_map, which, default_app=godot_app))
     results.append(find_ffmpeg("ffmpeg_binary", env_map, which))
     results.append(link_addon(framework, _extensions_dir(env_map), refresh=refresh))
-    results.append(install_models(models_root, run=run, which=which))
-    results.append(
-        merge_env(
-            "texture_env",
-            target / ".claude" / "settings.local.json",
-            {
-                MODELS_DIR_ENV: str(models_root),
-                "HF_HOME": str(models_root / HF_HOME_NAME),
-            },
+    if models_root is None:
+        reason = "skipped local mflux models (--skip-local-models)"
+        results.append(StepResult("texture_models", "skipped", reason))
+        results.append(StepResult("texture_env", "skipped", reason))
+        results.append(StepResult("texture_env_local", "skipped", reason))
+    else:
+        results.append(install_models(models_root, run=run, which=which))
+        results.append(
+            merge_env(
+                "texture_env",
+                target / ".claude" / "settings.local.json",
+                {
+                    MODELS_DIR_ENV: str(models_root),
+                    "HF_HOME": str(models_root / HF_HOME_NAME),
+                },
+            )
         )
-    )
-    results.append(
-        merge_dotenv(
-            "texture_env_local",
-            target / ".env.local",
-            {
-                MODELS_DIR_ENV: str(models_root),
-                "HF_HOME": str(models_root / HF_HOME_NAME),
-            },
+        results.append(
+            merge_dotenv(
+                "texture_env_local",
+                target / ".env.local",
+                {
+                    MODELS_DIR_ENV: str(models_root),
+                    "HF_HOME": str(models_root / HF_HOME_NAME),
+                },
+            )
         )
-    )
     results.append(ensure_gitignore_env("gitignore_env", target / ".gitignore", game_dir=game_rel))
     results.append(
         ensure_gitattributes_lfs("gitattributes_lfs", target / ".gitattributes", refresh=refresh)

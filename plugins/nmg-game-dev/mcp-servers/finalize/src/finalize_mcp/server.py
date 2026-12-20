@@ -2,7 +2,8 @@
 
 Registers ten tools over ``nmg_game_dev``: ``finalize_asset``, ``run_finalize_step``,
 ``reduce_asset`` (#139), ``get_finalize_job``, ``list_material_variants`` (#148), ``import_audio``
-(#155), ``refresh_audio_table`` (#237), ``game_screenshot`` (#251), and ``check_finalized`` (#247).
+(#155), ``refresh_audio_table`` (#237), ``game_screenshot`` (#251), ``check_finalized`` (#247),
+and ``get_provider_config`` (#340).
 The tool logic lives in the package, so the CLI and this server share one implementation.  stdout
 is the MCP channel, so logs go to stderr only.
 """
@@ -19,6 +20,7 @@ from nmg_game_dev.finalize import check_finalized as _check_finalized
 from nmg_game_dev.finalize import finalize_asset as _finalize_asset
 from nmg_game_dev.finalize import game_screenshot as _game_screenshot
 from nmg_game_dev.finalize import get_finalize_job as _get_finalize_job
+from nmg_game_dev.finalize import get_provider_config as _get_provider_config
 from nmg_game_dev.finalize import import_audio as _import_audio
 from nmg_game_dev.finalize import list_material_variants as _list_material_variants
 from nmg_game_dev.finalize import reduce_asset as _reduce_asset
@@ -275,6 +277,19 @@ def refresh_audio_table(project: str | None = None) -> dict[str, Any]:
     written). project defaults to CLAUDE_PROJECT_DIR, else the working directory.
     """
     return _logged(_refresh_audio_table(project=project))
+
+
+@mcp.tool(name="get_provider_config")
+def get_provider_config(project: str | None = None) -> dict[str, Any]:
+    """Return the effective merged provider routing config from nmg-providers.json.
+
+    Merges committed nmg-providers.json with optional git-ignored nmg-providers.local.json and
+    falls back to built-in defaults when neither file exists. project defaults to PROJECT_DIR,
+    then CLAUDE_PROJECT_DIR, else the working directory. Returns {version, defaults, options,
+    allowed, sources}, or an error object with providers.config_invalid, providers.unknown_role,
+    or providers.unknown_provider.
+    """
+    return _logged(_get_provider_config(project=project))
 
 
 @mcp.tool(name="game_screenshot")
