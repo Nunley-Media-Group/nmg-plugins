@@ -104,7 +104,7 @@
     },
     {
       "name": "game_screenshot",
-      "description": "Save a PNG of the running consumer game after a delay, so an asset can be reviewed under the game's own lighting and materials. Runs the Godot project in a window with the launch options and NmgLaunch's --nmg-shot flag: the root viewport is written to path and the game quits. A relative path resolves against the consumer project. Returns {path, width, height}, or an error object with shot.invalid_after, shot.invalid_path (path is a folder or cannot be written), godot.project_missing, godot.not_found, or shot.no_image (the game exited without writing the PNG; the message carries its last output lines).",
+      "description": "Save a PNG of the running consumer game after a delay, so an asset can be reviewed under the game's own lighting and materials. Runs the Godot project in a window with the launch options and NmgLaunch's --nmg-shot flag: the root viewport is written to path, NmgLaunch runs its clean shutdown sequence (about_to_quit, close request, image release, scene free, one processed frame, deferred quit), and the game exits. A relative path resolves against the consumer project. Returns {path, width, height, exit_warnings} (where exit_warnings lists any stdout/stderr lines containing \"leaked at exit\" or \"still in use at exit\" without failing the shot), or an error object with shot.invalid_after, shot.invalid_path (path is a folder or cannot be written), godot.project_missing, godot.not_found, or shot.no_image (the game exited without writing the PNG; the message carries its last output lines).",
       "inputSchema": {
         "type": "object",
         "properties": {
