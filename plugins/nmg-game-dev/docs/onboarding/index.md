@@ -7,9 +7,10 @@ first, then follow the guides in order.
 
 1. **Onboard the project.** Run `/onboard-consumer` in the game's project. It installs the Blender
    start script and its SessionStart hook, the asset contract and the design contract, the Godot
-   project in `game/` (`game/project.godot` with the Compatibility renderer for mobile and web, the
+   project in `game/` (`game/project.godot` with the Compatibility renderer for mobile and web and
+   both `import_s3tc_bptc` and `import_etc2_astc` VRAM texture compression enabled, the
    `nmg_game_dev` add-on in `game/addons/nmg_game_dev/`, and `game/export_presets.cfg` with one
-   preset per ship target), the Blender add-on link, `nmg-providers.json` (your default providers per
+   preset per ship target, including mobile texture compression on Web), the Blender add-on link, `nmg-providers.json` (your default providers per
    creative role), optionally the two local texture models (skippable with `--skip-local-models`),
    `.gitignore` entries for `.env`, `.env.local`, `nmg-providers.local.json`, `game/.godot/`, and
    `.nmg/` (the per-asset finalize records), and Git LFS tracking for binary assets (install Git LFS

@@ -103,6 +103,29 @@
       }
     },
     {
+      "name": "refresh_texture_imports",
+      "description": "Apply VRAM-compressed texture import settings to finalized asset folders without Blender (#329). Ensures project.godot enables S3TC/BPTC and ETC2/ASTC, compresses finalized T_* textures and extracted .glb copies (VRAM Compressed, high_quality off, mipmaps on, normal_map enabled for T_*_N; Lossless for terrain T_<Name>_Splat and T_<Name>_Height), preserves unrelated .import keys, and runs a headless Godot import only when something changed. Returns {changed_textures: [...], project_updated: bool, imported: bool}, or an error object with import_godot.project_missing, godot.not_found, import_godot.import_failed, or finalize.invalid_request.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {"type": ["string", "null"], "description": "The consumer project root that holds game/. Defaults to PROJECT_DIR, CLAUDE_PROJECT_DIR, else the working directory."},
+          "assets": {
+            "type": ["array", "null"],
+            "items": {
+              "type": "object",
+              "properties": {
+                "category": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$"},
+                "collection": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$"}
+              },
+              "required": ["category", "collection"]
+            },
+            "description": "Optional subset of finalized assets ({category, collection}) to refresh. Omit to refresh every finalized asset under game/assets."
+          }
+        },
+        "required": []
+      }
+    },
+    {
       "name": "game_screenshot",
       "description": "Save one or more PNGs of the running consumer game, so an asset or gameplay moment can be reviewed under the game's own lighting and materials. Runs the Godot project in a window with the launch options and NmgLaunch's --nmg-shot flag (plus --nmg-shot-on when on is given). Without on, waits after seconds and writes one PNG. With on (a list of shot names matching [A-Za-z0-9_-]+, or [\"any\"]), waits up to after seconds for NmgLaunch.request_shot(name); one name or \"any\" writes to path, several write beside it as <dir>/<stem>-<name>.png. NmgLaunch does not pause the tree, captures the first frame drawn after each request, and runs its clean shutdown sequence (about_to_quit, close request, image release, scene free, one processed frame, deferred quit). A relative path resolves against the consumer project. Returns {path, width, height, exit_warnings} or {shots: [{name, path, width, height}, ...], exit_warnings}, or an error object with shot.invalid_after, shot.invalid_on, shot.invalid_path, godot.project_missing, godot.not_found, shot.not_requested, or shot.no_image.",
       "inputSchema": {

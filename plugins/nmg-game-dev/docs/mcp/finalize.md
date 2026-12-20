@@ -28,6 +28,7 @@ bake, variant, or export for longer than the 180 s Blender MCP timeout.
 | `list_material_variants` | `category`, `collection`, optional `export_root` | A list of `{"name", "material", "desktop", "mobile"}` rows, sorted by material then name; `[]` when the asset has no material variants |
 | `import_audio` | `file`, `name`, `kind` (`sfx` or `music`), optional `loop`, `max_seconds`, `loudness_lufs`, `loop_crossfade_ms`, `finish` | The audio import result, with `refreshed_tables`. See [elevenlabs.md](elevenlabs.md) |
 | `refresh_audio_table` | optional `project` (default `CLAUDE_PROJECT_DIR`, else the working directory) | `{"refreshed_tables": [...]}`, the project-relative Audio name tables whose text changed. See [refresh_audio_table](#refresh_audio_table-237) |
+| `refresh_texture_imports` | optional `project`, optional `assets` list of `{category, collection}` | `{"changed_textures": [...], "project_updated": bool, "imported": bool}`. See [refresh_texture_imports](#refresh_texture_imports-329) |
 | `game_screenshot` | `path`, optional `after` (0 to 60 seconds, default 3), optional `options` (launch options for the game), optional `on` (shot name list or `["any"]`) | `{"path", "width", "height", "exit_warnings"}` or `{"shots": [...], "exit_warnings"}`. See [game_screenshot](#game_screenshot-251) |
 | `get_provider_config` | optional `project` (default `PROJECT_DIR`, then `CLAUDE_PROJECT_DIR`, else working directory) | `{"version", "defaults", "options", "allowed", "sources"}`, or `error` (`providers.config_invalid`, `providers.unknown_role`, `providers.unknown_provider`) |
 | `generate_gemini_music` | `prompt`, optional `model` (`lyria-4`), `instrumental` (default `true`), `lyrics`, `output_format` (`wav` \| `mp3`), `output`, `name`, `generations_count` (`1`), `project` | `{"provider", "model", "role", "output", "format", "mime_type", "bytes", "instrumental", "generations_count", "api_version"}`, or `error`. See [gemini-audio.md](gemini-audio.md) |
@@ -439,8 +440,8 @@ before it still hit. `--force` (or `force` on the tools) ignores the cache and r
 
 The wait options are not part of any cache key, so changing them reuses every cached step. The
 `import_godot` key covers the collection, the category, the asset class, the collision version, the
-export root, and the material-variants declaration (plus the bytes of each base-colour texture it
-names). The step version is part
+texture settings version, the export root, and the material-variants declaration (plus the bytes of
+each base-colour texture it names). The step version is part
 of every key, so no cache entry written before Godot became the engine can satisfy `import_godot`. Each batch item is cached under its own asset hash, exactly as a
 single collection is.
 
@@ -546,6 +547,25 @@ cannot be read, a table cannot be written, or two sound files share a name, the 
 succeeds: `refreshed_tables` is empty and a `refresh_warning` carries the refresh error's code
 (`audio.backlog_invalid`, `audio.table_unreadable`, `audio.table_unwritable`, or
 `audio.duplicate_sound`) with its remediation. See [refresh_audio_table](#refresh_audio_table-237).
+
+## refresh_texture_imports (#329)
+
+`refresh_texture_imports` applies the contract texture import settings (VRAM Compressed with
+mipmaps and `high_quality=false` for `T_*_BC`, `T_*_BC_<Variant>`, and `T_*_ORM`, explicit
+`normal_map=1` for `T_*_N`, and Lossless for terrain `T_<Name>_Splat` and `T_<Name>_Height`, plus
+any extracted `<glb_stem>_T_*` copies) to existing finalized asset folders without starting
+Blender. It also ensures `game/project.godot` enables both
+`rendering/textures/vram_compression/import_s3tc_bptc=true` and
+`rendering/textures/vram_compression/import_etc2_astc=true`. Images outside finalized asset folders
+(such as UI art) are untouched.
+
+Pass `assets` (`[{"category": "...", "collection": "..."}]`) to restrict the refresh to a subset of
+assets. When nothing changes, it writes no file, skips Godot, and returns
+`{"changed_textures": [], "project_updated": false, "imported": false}`. Failures return
+`import_godot.project_missing`, `godot.not_found`, `import_godot.import_failed`, or
+`finalize.invalid_request`. The CLI command
+`python -m nmg_game_dev.finalize refresh_texture_imports [--project DIR] [--asset CATEGORY/COLLECTION] [--json]`
+calls the same implementation.
 
 ## refresh_audio_table (#237)
 

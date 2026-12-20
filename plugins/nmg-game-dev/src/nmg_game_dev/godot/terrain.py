@@ -36,6 +36,7 @@ from nmg_game_dev.pipeline.errors import PipelineError
 
 from .project import godot_string, res_path
 from .runner import GodotRunner, import_project, run_probe
+from .textures import apply_variant_textures, ensure_vram_format_keys
 
 VARIANTS: Final = ("Desktop", "Mobile")
 CHUNK_QUADS: Final = 63
@@ -318,7 +319,19 @@ def import_terrain(
         for variant, (terrain, folder) in plans.items()
     }
 
+    ensure_vram_format_keys(project)
+    for _terrain, folder in plans.values():
+        apply_variant_textures(folder, is_terrain=True)
+
     import_project(runner, project, timeout=timeout)
+
+    # Embedded chunk .glb image copies exist only after the first import; compress them if created.
+    extracted_changed = False
+    for _terrain, folder in plans.values():
+        if apply_variant_textures(folder, is_terrain=True):
+            extracted_changed = True
+    if extracted_changed:
+        import_project(runner, project, timeout=timeout)
 
     glbs = {
         res_path(project, folder / chunk): (variant, chunk)

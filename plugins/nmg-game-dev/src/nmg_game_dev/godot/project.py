@@ -126,6 +126,34 @@ def ensure_keys(
     return "\n".join(lines) + "\n", added, drifted
 
 
+def set_keys(text: str, updates: Mapping[ConfigKey, str]) -> str:
+    """Set every ``(section, key)`` in ``updates``, replacing existing values and preserving others.
+
+    Missing keys are appended to their section (or a new section at the end). All unrelated keys,
+    sections, and comments are kept intact.
+    """
+    updated, _added, drifted = ensure_keys(text, updates)
+    if not drifted:
+        return updated
+    wanted = {key: updates[key] for key in drifted}
+    lines = updated.splitlines(keepends=True)
+    section = ""
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        header = _SECTION.match(stripped)
+        if header:
+            section = header.group("name")
+            continue
+        match = _KEY.match(stripped)
+        if match is None:
+            continue
+        key = match.group("key").strip()
+        if (section, key) in wanted:
+            ending = "\n" if line.endswith("\n") else ""
+            lines[index] = f"{key}={wanted[(section, key)]}{ending}"
+    return "".join(lines)
+
+
 def _section_end(lines: Sequence[str], section: str) -> int | None:
     """Return the insert index after the last key of ``section``, or None when it is absent."""
     current = ""
