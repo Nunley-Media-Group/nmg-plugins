@@ -66,7 +66,8 @@ def import_audio(
     remediation.
     ``loop`` and the four finishing arguments (``max_seconds``, ``loudness_lufs``,
     ``loop_crossfade_ms``, ``finish``) override the sound's stored settings; a value not passed
-    comes from ``audio.json`` or the default (``loop`` false). ``godot`` defaults to the binary
+    comes from ``audio.json``, or for ``loop`` from the ``*Loop`` name suffix convention (#312),
+    or else the default (``loop`` false). ``godot`` defaults to the binary
     ``resolve_godot`` finds and ``ffmpeg`` to the one ``resolve_ffmpeg`` finds. Raises
     ``AudioError`` before any write when the request or a setting is invalid, a different file (or
     a sound of the other kind) already holds the name, ``game/project.godot`` is missing, or music

@@ -538,7 +538,9 @@ Before import the game copy is finished (trim, cut, loop crossfade, and loudness
 `finish` is `false`. The optional parameters are `max_seconds` (above 0), `loudness_lufs` (from -40
 to -5, default -16 for `sfx` and -18 for `music`), `loop_crossfade_ms` (zero or more, default 500),
 and `finish` (default `true`). A parameter you leave out, `loop` included, comes from the sound's entry in
-`SourceArt/Audio/audio.json`. The result carries `finish`, `settings`, and `refreshed_tables`.
+`SourceArt/Audio/audio.json`; when no explicit `loop` or stored entry exists, `loop` defaults to
+`true` if the sound name ends in `loop` (case-insensitive, e.g. `EngineLoop` or `crowd_loop`) and
+`false` otherwise. The result carries `finish`, `settings`, and `refreshed_tables`.
 
 A successful import also refreshes each Audio component's name table (#237), so the sound is in the
 table without a separate call. `refreshed_tables` lists the project-relative tables whose text
