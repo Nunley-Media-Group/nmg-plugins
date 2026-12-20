@@ -84,7 +84,9 @@ Run these steps in order. Do not generate until steps 1 to 5 are settled.
      `has_failures`.
 8. **Save and import.** Save or keep the generated output path, then call `import_audio` with a
    PascalCase `name`, `kind` set to `music` for music or `sfx` for sound effects, and `loop: true`
-   when the brief asks for a looping sound or track. `import_audio` has no speech kind, so import a
+   when the brief asks for a looping sound or track or when the chosen PascalCase name ends in
+   `Loop`. Give continuous or ambient looping sounds a name ending in `Loop` (for example
+   `EngineLoop` or `RainLoop`). `import_audio` has no speech kind, so import a
    speech clip (from Gemini TTS or ElevenLabs) as `sfx`. Report the returned `godot_asset` path.
    If the result also has a `refresh_warning`, report its `message` and `remediation` to the
    developer, and say the sound is still imported: only the Audio name tables were not refreshed.

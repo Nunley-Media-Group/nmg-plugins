@@ -110,13 +110,38 @@ def resolve(
     return settings
 
 
-def resolve_loop(root: Path, name: str, kind: str, loop: bool | None) -> bool:
-    """Return the loop setting for one import: the explicit value, then the stored entry, then
-    ``False``."""
+def is_loop_name(name: str) -> bool:
+    """Return ``True`` when ``name`` ends in ``loop`` (case-insensitive suffix, #312).
+
+    Matches ``EngineLoop``, ``FireLoop``, ``crowd_loop``, ``crowd-loop``, and ``SIRENLOOP``, while
+    rejecting ``Loophole`` and ``LoopStart``.
+    """
+    return name.strip().lower().endswith("loop")
+
+
+def resolve_loop(
+    root: Path,
+    name: str,
+    kind: str,
+    loop: bool | None,
+    *,
+    default: bool | None = None,
+    stored: dict[str, StoredSound] | None = None,
+) -> bool:
+    """Return the loop setting for one import (#252, #312).
+
+    Resolution order: explicit ``loop`` argument, then the sound's stored ``audio.json`` entry
+    (when its kind matches), then ``is_loop_name(name)``, then ``default`` (``False`` when unset).
+    """
     if loop is not None:
         return bool(loop)
-    stored = load(root).get(name)
-    return stored.loop if stored is not None and stored.kind == kind else False
+    entries = load(root) if stored is None else stored
+    entry = entries.get(name)
+    if entry is not None and entry.kind == kind:
+        return entry.loop
+    if is_loop_name(name):
+        return True
+    return bool(default) if default is not None else False
 
 
 def save(root: Path, name: str, kind: str, loop: bool, settings: FinishSettings) -> None:

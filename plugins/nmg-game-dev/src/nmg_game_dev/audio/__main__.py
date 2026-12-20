@@ -44,7 +44,8 @@ def _build_parser() -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         default=None,
         help="--loop makes the imported stream loop and crossfades its seam; --no-loop does not. "
-        "Default: the stored setting, else no loop.",
+        "Default: the stored setting, else true when the name ends in loop (case-insensitive), "
+        "else no loop.",
     )
     imp.add_argument(
         "--max-seconds",

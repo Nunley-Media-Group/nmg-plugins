@@ -10,7 +10,10 @@
   candidate); several give ``convert.source_ambiguous``. No candidates gives
   ``convert.source_missing`` without reading any ``.blend``. An unreadable sidecar gives
   ``convert.sidecar_invalid``. A problem fails only that item.
-- **Audio:** ``SourceArt/Audio/SFX/*.wav`` (no loop) and ``SourceArt/Audio/Music/*.wav`` (loop).
+- **Audio:** ``SourceArt/Audio/SFX/*.wav`` (folder default: no loop) and
+  ``SourceArt/Audio/Music/*.wav`` (folder default: loop). Each sound's loop flag resolves from its
+  ``audio.json`` entry (matching kind), then the ``*loop`` suffix convention, then the folder
+  default.
 - **Scaffolds:** backlog entries of type region, mission, or system whose status is ``scaffolded``,
   plus any ``planned`` Audio system entry (asset name ``Audio`` with no ``template``, or
   ``template: audio``).
@@ -28,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
+from nmg_game_dev.audio import settings as sound_settings
 from nmg_game_dev.design.model import Entry
 from nmg_game_dev.design.scaffold import is_audio_system
 from nmg_game_dev.pipeline.errors import PipelineError
@@ -230,13 +234,18 @@ def _assets(root: Path, *, list_collections: ListCollections | None = None) -> l
 
 
 def _audio(root: Path) -> list[AudioItem]:
+    stored = sound_settings.load(root)
     items: list[AudioItem] = []
-    for kind, loop in AUDIO_KINDS:
+    for kind, default_loop in AUDIO_KINDS:
+        audio_kind = "music" if kind == "Music" else "sfx"
         folder = root / SOURCE_ART / "Audio" / kind
         if not folder.is_dir():
             continue
         for wav in sorted(folder.iterdir()):
             if wav.is_file() and wav.suffix.lower() == ".wav":
+                loop = sound_settings.resolve_loop(
+                    root, wav.stem, audio_kind, None, default=default_loop, stored=stored
+                )
                 items.append(AudioItem(kind, wav.stem, wav, loop))
     return items
 
