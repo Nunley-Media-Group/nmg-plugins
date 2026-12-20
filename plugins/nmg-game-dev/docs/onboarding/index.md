@@ -39,10 +39,31 @@ after every item converts. See [docs/skills/convert-to-godot.md](../skills/conve
 ## Provider routing (`nmg-providers.json`)
 
 Committed `nmg-providers.json` stores your project's default provider for each creative role
-(`textures`, `art_2d`, `music`, `sfx`, `speech`, `models_3d`) plus optional provider settings
-(`options.local-mflux.model`: `flux2-klein-4b` or `z-image-turbo`; `options.lyria.surface`:
-`gemini` or `flow`). An optional git-ignored `nmg-providers.local.json` overrides any subset of
-defaults or options for your machine. Neither file stores API keys or billing credentials.
+(`textures`, `art_2d`, `music`, `sfx`, `speech`, `models_3d`) plus optional provider settings:
+
+- `options.local-mflux.model`: `flux2-klein-4b` (default) or `z-image-turbo`
+- `options.nano-banana.mode`: `auto` (default), `antigravity`, or `gemini-api`
+- `options.lyria.model`: `lyria-4` (default)
+- `options.gemini-tts.model`: `gemini-3.8-flash-tts` (default) or `gemini-3.8-flash-lite-tts`
+  (plus optional `voice` and `style` strings)
+
+An optional git-ignored `nmg-providers.local.json` overrides any subset of defaults or options for
+your machine. Neither file stores API keys or billing credentials.
+
+### Optional: Gemini API (Prepay-capped Google AI Ultra monthly credits)
+
+Native Gemini API providers (`nano-banana` in `gemini-api` mode, `lyria`, and `gemini-tts`) read
+`GEMINI_API_KEY` from the process environment or your git-ignored `.env` file via the shared
+`google-genai` helper (`nmg_game_dev.gemini`).
+
+1. Open Google AI Studio and claim your monthly Google AI Ultra credits.
+2. Select **Prepay** and keep **Auto-Reload OFF** (Paid-Tier privacy with no model training, and a
+   hard stop at HTTP `429` with $0 overage).
+3. Add `GEMINI_API_KEY=<key>` to the project's git-ignored `.env` (never commit keys, and never use
+   `GEMINI_API_KEY` for coding-agent LLM chat).
+
+When credits run out (`gemini.credits_depleted`), callers stop immediately with no auto-retry so
+overage stays at $0.
 
 Inspect the effective config with `python -m nmg_game_dev.providers show` or the
 `get_provider_config` MCP tool, and resolve one role with an optional per-request override via
