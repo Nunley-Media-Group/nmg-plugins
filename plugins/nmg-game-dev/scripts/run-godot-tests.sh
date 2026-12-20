@@ -321,6 +321,16 @@ for test in "${required_tests[@]}"; do
   fi
 done
 
+# 2b. Check that NmgLaunch's shot shutdown exits a live scene without leak warnings (#331).
+status=0
+output="$(run_godot -s res://addons/nmg_game_dev/tests/shot_leak_check.gd)" || status=$?
+printf '%s\n' "$output"
+check_timeout "$status" "shot_leak_check.gd"
+if (( status != 0 )) \
+  || grep -qE '^(SCRIPT )?ERROR:|leaked at exit|still in use at exit' <<<"$output"; then
+  die 5 "Fix the leak warning or script error in shot_leak_check.gd reported above, then rerun." "shot leak check failed (exit $status)"
+fi
+
 # 3. Probe the fixture Crate.glb and compare with the expected result.
 probe_dir="$project/.godot/nmg_probes"
 mkdir -p "$probe_dir"

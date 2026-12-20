@@ -28,7 +28,7 @@ bake, variant, or export for longer than the 180 s Blender MCP timeout.
 | `list_material_variants` | `category`, `collection`, optional `export_root` | A list of `{"name", "material", "desktop", "mobile"}` rows, sorted by material then name; `[]` when the asset has no material variants |
 | `import_audio` | `file`, `name`, `kind` (`sfx` or `music`), optional `loop`, `max_seconds`, `loudness_lufs`, `loop_crossfade_ms`, `finish` | The audio import result, with `refreshed_tables`. See [elevenlabs.md](elevenlabs.md) |
 | `refresh_audio_table` | optional `project` (default `CLAUDE_PROJECT_DIR`, else the working directory) | `{"refreshed_tables": [...]}`, the project-relative Audio name tables whose text changed. See [refresh_audio_table](#refresh_audio_table-237) |
-| `game_screenshot` | `path`, optional `after` (0 to 60 seconds, default 3), optional `options` (launch options for the game) | `{"path", "width", "height"}` for the saved PNG. See [game_screenshot](#game_screenshot-251) |
+| `game_screenshot` | `path`, optional `after` (0 to 60 seconds, default 3), optional `options` (launch options for the game) | `{"path", "width", "height", "exit_warnings"}` for the saved PNG. See [game_screenshot](#game_screenshot-251) |
 | `get_provider_config` | optional `project` (default `PROJECT_DIR`, then `CLAUDE_PROJECT_DIR`, else working directory) | `{"version", "defaults", "options", "allowed", "sources"}`, or `error` (`providers.config_invalid`, `providers.unknown_role`, `providers.unknown_provider`) |
 
 `material_variants_path` names the asset's `<Name>.material-variants.json` declaration. Without it, a
@@ -570,8 +570,15 @@ root. The window needs a display.
 {"path": "build/shots/forest.png", "after": 3, "options": ["--at=Forest", "--hour=18"]}
 ```
 
-On success it returns `{"path", "width", "height"}`, with the absolute path and the size read from the
-PNG header. A failure returns `{"error": {"code", "message", "remediation", "stage"}}`:
+On success it returns `{"path", "width", "height", "exit_warnings"}`, with the absolute path, the
+size read from the PNG header, and any Godot stdout/stderr lines containing `"leaked at exit"` or
+`"still in use at exit"` (an empty list when clean; warnings never fail the shot). Before quitting
+with `0` (saved PNG) or `1` (failed save), `NmgLaunch` runs its shutdown sequence in order: emit
+`about_to_quit(exit_code)`, propagate `NOTIFICATION_WM_CLOSE_REQUEST`, release its captured image,
+free the current scene, wait at least one processed frame, and call a deferred
+`get_tree().quit(exit_code)` (even when `auto_accept_quit` is off or the tree is paused). Any
+cleanup in an `about_to_quit` handler must finish without awaiting past the next frame. A failure
+returns `{"error": {"code", "message", "remediation", "stage"}}`:
 
 - `shot.invalid_after`: `after` is outside 0 to 60 seconds.
 - `shot.invalid_path`: `path` is a folder, or its folder cannot be created or written to.

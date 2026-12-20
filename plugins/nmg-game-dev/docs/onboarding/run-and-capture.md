@@ -67,14 +67,29 @@ uv run --project "${CLAUDE_PLUGIN_ROOT}" python -m nmg_game_dev.godot shot build
 ```
 
 The game runs with your launch options after `--`, plus `--nmg-test-saves`, `--nmg-shot=<absolute
-path>`, and `--nmg-shot-after=<seconds>`. On success the command prints the result as JSON, with
-`path`, `width`, and `height`, and exits 0. `--after` defaults to 3 seconds, and the run is bounded
-by `after` plus 60 seconds. A relative path resolves against the consumer root. The window needs a
-display, so run this on a machine with a desktop session, not a headless CI host.
+path>`, and `--nmg-shot-after=<seconds>`. On success the command prints the result as JSON, with `path`, `width`, `height`, and
+`exit_warnings`, and exits 0. `exit_warnings` lists any Godot stdout or stderr lines containing
+`"leaked at exit"` or `"still in use at exit"` (empty list when clean); a leak warning never fails
+the shot. `--after` defaults to 3 seconds, and the run is bounded by `after` plus 60 seconds. A
+relative path resolves against the consumer root. The window needs a display, so run this on a
+machine with a desktop session, not a headless CI host.
+
+Before quitting a shot run (exit code `0` after a saved PNG, or `1` after a failed save),
+`NmgLaunch` runs this shutdown sequence in order:
+
+1. Emit `NmgLaunch.about_to_quit(exit_code)` once.
+2. Propagate `NOTIFICATION_WM_CLOSE_REQUEST` through the scene tree.
+3. Release the captured screenshot image held by `NmgLaunch`.
+4. Free the current scene (running every node's `_exit_tree`).
+5. Wait for at least one processed frame (works while paused).
+6. Quit through a deferred `get_tree().quit(exit_code)`, even if `auto_accept_quit` is off.
+
+Cleanup done in an `about_to_quit` handler must finish without awaiting past the next frame. Runs
+without `--nmg-shot` never run this shutdown sequence.
 
 The finalize MCP server exposes the same capture as the `game_screenshot` tool. It takes `path`,
 `after` (0 to 60 seconds, default 3), and `options` (a list of launch options such as
-`["--at=Forest", "--hour=18"]`), and returns `{"path", "width", "height"}`. See
+`["--at=Forest", "--hour=18"]`), and returns `{"path", "width", "height", "exit_warnings"}`. See
 [docs/mcp/finalize.md](../mcp/finalize.md#game_screenshot-251).
 
 ## Failures
