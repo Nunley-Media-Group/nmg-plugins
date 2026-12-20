@@ -29,7 +29,10 @@ uv run --project "${CLAUDE_PLUGIN_ROOT}" python -m nmg_game_dev.onboard install 
 
 `--refresh` restores the start script, the asset and design contracts, the `nmg_game_dev` add-on in
 `game/addons/`, the framework keys in `game/project.godot` (renderer, editor plugin, and autoload),
-and `game/export_presets.cfg`, and fixes the Blender link. Your own keys in `project.godot` are kept.
+and `game/export_presets.cfg`, and fixes the Blender link. Missing `[input]` bindings for
+`ui_accept` and `ui_cancel` (with gamepad confirm/cancel buttons alongside the default keys) are
+also added when absent, while existing definitions are never drift-checked or overwritten. Your own
+keys in `project.godot` are kept.
 It never changes `nmg-budgets.json`, which belongs to the project.
 
 If the project still uses the previous engine target, convert it first with `/convert-to-godot`
