@@ -13,6 +13,13 @@ extends Node
 ## route to SFX. Volumes are linear 0 to 1, drive the Master, Music, and SFX buses directly (no
 ## per-player volume multiplication), and persist in settings_path. If a target bus is missing when
 ## a sound plays or volumes are applied, the player falls back to Master with one warning per bus.
+##
+## Ownership (#324): sfx, ui, music, stinger, and sfx_on are owned by the component (sfx_on players
+## parent to the target Node3D and stop and free themselves when finished or when the target leaves
+## the tree). loop_player returns a caller-owned looping player that the component never tracks,
+## stops, reuses, or frees; the caller starts, stops, and frees it. stream_for exposes the shared
+## cached stream lookup with the same single warning per missing name, and current_music returns
+## the active track name (empty when none has started).
 
 const MIN_DB: float = -80.0
 const VOLUMES_SECTION: String = "volumes"
@@ -71,7 +78,7 @@ func _ready() -> void:
 ## Play a sound effect. A zero position plays it without a place. Any other position plays it
 ## through an AudioStreamPlayer3D there, which is freed when it finishes.
 func sfx(sound_name: StringName, position: Vector3 = Vector3.ZERO) -> void:
-	var stream: AudioStream = _stream_for(sound_name)
+	var stream: AudioStream = stream_for(sound_name)
 	if stream == null:
 		return
 	if position == Vector3.ZERO:
@@ -91,9 +98,77 @@ func sfx(sound_name: StringName, position: Vector3 = Vector3.ZERO) -> void:
 	player.play()
 
 
+## Play a sound effect attached to target so it follows target's position with pitch_jitter on the
+## SFX bus. The player stops and frees itself when it finishes or when target leaves the tree;
+## the component holds no reference to target or the player. Does nothing if target is invalid or
+## outside the scene tree.
+func sfx_on(sound_name: StringName, target: Node3D) -> void:
+	if target == null or not is_instance_valid(target) or not target.is_inside_tree():
+		return
+	var stream: AudioStream = stream_for(sound_name)
+	if stream == null:
+		return
+	var player: AudioStreamPlayer3D = AudioStreamPlayer3D.new()
+	player.stream = stream
+	player.bus = _resolve_bus(SFX_BUS)
+	player.volume_db = 0.0
+	player.pitch_scale = _jitter()
+	target.add_child(player)
+	player.finished.connect(player.queue_free)
+	player.tree_exiting.connect(NmgAudio._stop_and_free_player.bind(player))
+	player.play()
+
+
+## Return a caller-owned looping player for sound_name on the SFX bus, not yet playing, or null if
+## the sound is missing (warning once). When attach_to is given, returns an AudioStreamPlayer3D
+## parented to attach_to; otherwise returns an unparented AudioStreamPlayer. The caller owns the
+## player and must start, stop, and free it; the component never tracks, stops, reuses, or frees
+## it. The stream is duplicated before enabling looping so the cached resource is unchanged.
+func loop_player(sound_name: StringName, attach_to: Node3D = null) -> Node:
+	var stream: AudioStream = stream_for(sound_name)
+	if stream == null:
+		return null
+	var looping: AudioStream = _make_looping(stream)
+	var bus_name: StringName = _resolve_bus(SFX_BUS)
+	if attach_to != null and is_instance_valid(attach_to):
+		var player_3d: AudioStreamPlayer3D = AudioStreamPlayer3D.new()
+		player_3d.stream = looping
+		player_3d.bus = bus_name
+		player_3d.volume_db = 0.0
+		attach_to.add_child(player_3d)
+		return player_3d
+	var player: AudioStreamPlayer = AudioStreamPlayer.new()
+	player.stream = looping
+	player.bus = bus_name
+	player.volume_db = 0.0
+	return player
+
+
+## Return the imported AudioStream for sound_name, or null after one NmgAudio: warning for that
+## name. The warning tracker is shared with sfx, sfx_on, ui, music, stinger, and loop_player.
+func stream_for(sound_name: StringName) -> AudioStream:
+	var path: String = _path_for(sound_name)
+	var problem: String = ""
+	if path.is_empty():
+		problem = "no sound named %s" % sound_name
+	elif not ResourceLoader.exists(path):
+		problem = "%s is not imported at %s" % [sound_name, path]
+	if not problem.is_empty():
+		if not _warned.has(sound_name):
+			_warned[sound_name] = true
+			push_warning("NmgAudio: " + problem)
+		return null
+	return load(path) as AudioStream
+
+
+## Return the name of the current music track, or an empty StringName when no track has started.
+func current_music() -> StringName:
+	return _music_name
+
+
 ## Play a UI sound at the sfx volume, without a place or a pitch change.
 func ui(sound_name: StringName) -> void:
-	var stream: AudioStream = _stream_for(sound_name)
+	var stream: AudioStream = stream_for(sound_name)
 	if stream != null:
 		_play_pooled(stream, 1.0)
 
@@ -103,7 +178,7 @@ func ui(sound_name: StringName) -> void:
 func music(sound_name: StringName) -> void:
 	if sound_name == _music_name:
 		return
-	var stream: AudioStream = _stream_for(sound_name)
+	var stream: AudioStream = stream_for(sound_name)
 	if stream == null:
 		return
 	_ensure_players()
@@ -123,7 +198,7 @@ func music(sound_name: StringName) -> void:
 ## Play a one-shot stinger over the music. The music ducks by duck_db until the stinger finishes.
 ## A stinger is musical, so it plays at its own pitch: pitch_jitter applies to sfx only.
 func stinger(sound_name: StringName) -> void:
-	var stream: AudioStream = _stream_for(sound_name)
+	var stream: AudioStream = stream_for(sound_name)
 	if stream == null:
 		return
 	_ensure_players()
@@ -205,20 +280,36 @@ func _set_bus_volume(bus_name: StringName, linear: float) -> void:
 	AudioServer.set_bus_volume_db(index, _db(linear))
 
 
-## Return the stream for a sound name, or null after one warning per name when it cannot play.
-func _stream_for(sound_name: StringName) -> AudioStream:
-	var path: String = _path_for(sound_name)
-	var problem: String = ""
-	if path.is_empty():
-		problem = "no sound named %s" % sound_name
-	elif not ResourceLoader.exists(path):
-		problem = "%s is not imported at %s" % [sound_name, path]
-	if not problem.is_empty():
-		if not _warned.has(sound_name):
-			_warned[sound_name] = true
-			push_warning("NmgAudio: " + problem)
-		return null
-	return load(path) as AudioStream
+static func _stop_and_free_player(player: AudioStreamPlayer3D) -> void:
+	if not is_instance_valid(player):
+		return
+	if player.playing:
+		player.stop()
+	player.queue_free()
+
+
+static func _make_looping(stream: AudioStream) -> AudioStream:
+	var copy: AudioStream = stream.duplicate() as AudioStream
+	if copy is AudioStreamWAV:
+		var wav: AudioStreamWAV = copy as AudioStreamWAV
+		if wav.loop_mode == AudioStreamWAV.LOOP_DISABLED:
+			wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+			wav.loop_begin = 0
+			wav.loop_end = _wav_sample_count(wav)
+	elif copy is AudioStreamOggVorbis:
+		(copy as AudioStreamOggVorbis).loop = true
+	elif copy is AudioStreamMP3:
+		(copy as AudioStreamMP3).loop = true
+	return copy
+
+
+static func _wav_sample_count(wav: AudioStreamWAV) -> int:
+	var channels: int = 2 if wav.stereo else 1
+	if wav.format == AudioStreamWAV.FORMAT_8_BITS:
+		return wav.data.size() / channels
+	if wav.format == AudioStreamWAV.FORMAT_16_BITS:
+		return wav.data.size() / (2 * channels)
+	return roundi(wav.get_length() * wav.mix_rate)
 
 
 func _path_for(sound_name: StringName) -> String:

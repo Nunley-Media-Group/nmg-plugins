@@ -1,9 +1,7 @@
 extends "res://addons/nmg_game_dev/tests/nmg_test_case.gd"
-## NmgAudio (#237, #323): the six methods (AC1), a missing sound plays nothing and warns once,
-## music repeat, crossfade, loop, and stinger ducking, volumes saved and loaded, region music from
-## the current scene, a timed crossfade, Master/Music/SFX audio bus routing, bus-driven volumes,
-## bus mute/effects, missing-bus fallback, preserving existing bus layouts, and non-fighting
-## components.
+## NmgAudio (#237, #323, #324): public surface, missing-sound single warning, music repeat/
+## crossfade/loop/stinger duck, volumes persistence, region music, timed crossfade, Master/Music/
+## SFX bus routing, node-following sfx, caller-owned looping players, stream_for, current_music.
 
 const NmgAudioScript: GDScript = preload("res://addons/nmg_game_dev/audio/nmg_audio.gd")
 const NmgAudioTableScript: GDScript = preload("res://addons/nmg_game_dev/audio/nmg_audio_table.gd")
@@ -14,7 +12,18 @@ const SETTINGS_PATH: String = "user://nmg_audio_test_volumes.cfg"
 const UNSAVED_SETTINGS_PATH: String = "user://nmg_audio_test_unsaved.cfg"
 ## How long a real-playback test waits for a 0.2 s sound to end.
 const REAL_END_TIMEOUT_S: float = 3.0
-const METHODS: PackedStringArray = ["sfx", "ui", "music", "stinger", "region_music", "set_volumes"]
+const METHODS: PackedStringArray = [
+	"sfx",
+	"sfx_on",
+	"loop_player",
+	"stream_for",
+	"current_music",
+	"ui",
+	"music",
+	"stinger",
+	"region_music",
+	"set_volumes",
+]
 
 
 func _tree() -> SceneTree:
@@ -653,4 +662,190 @@ func test_second_component_without_saved_file_does_not_overwrite_bus_volumes() -
 	await _discard(second)
 	await _discard(first)
 	_remove_saved_volumes()
+	_restore_buses(saved_buses)
+
+
+func test_sfx_on_follows_node_and_frees_when_finished() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	var s_path: String = _save_wav("FollowSfx")
+	var audio: Node = await _add(_audio(_table({"Follow": s_path})))
+	audio.set("pitch_jitter", 0.05)
+	var target: Node3D = Node3D.new()
+	_tree().root.add_child(target)
+	target.global_position = Vector3(1, 2, 3)
+
+	audio.sfx_on("Follow", target)
+	var player: AudioStreamPlayer3D = null
+	for child: Node in target.get_children():
+		if child is AudioStreamPlayer3D:
+			player = child as AudioStreamPlayer3D
+	check(player != null and player.playing, "sfx_on starts playing on target")
+	if player != null:
+		check_eq(player.bus, &"SFX", "sfx_on uses SFX bus")
+		_check_db_eq(player.volume_db, 0.0, "sfx_on plays at unity on SFX bus")
+		check(
+			player.pitch_scale >= 0.95 and player.pitch_scale <= 1.05,
+			"sfx_on applies pitch_jitter: %f" % player.pitch_scale,
+		)
+		target.global_position = Vector3(10, 0, -5)
+		check_eq(
+			player.global_position,
+			Vector3(10, 0, -5),
+			"sfx_on player follows target movement",
+		)
+		var ends: Array[int] = [0]
+		player.finished.connect(func() -> void: ends[0] += 1)
+		await _until(func() -> bool: return ends[0] > 0)
+		await _tree().process_frame
+		check(not is_instance_valid(player), "sfx_on player frees when sound finishes")
+	_tree().root.remove_child(target)
+	target.free()
+	await _discard(audio)
+	_restore_buses(saved_buses)
+
+
+func test_sfx_on_cleans_up_when_node_leaves_tree_or_is_freed() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	var s_path: String = _save_wav("FollowCleanup")
+	var audio: Node = await _add(_audio(_table({"Follow": s_path})))
+
+	# Case 1: target removed from tree mid-sound
+	var removed_target: Node3D = Node3D.new()
+	_tree().root.add_child(removed_target)
+	audio.sfx_on("Follow", removed_target)
+	var removed_player: AudioStreamPlayer3D = removed_target.get_child(0) as AudioStreamPlayer3D
+	check(removed_player != null and removed_player.playing, "sfx_on playing before remove")
+	_tree().root.remove_child(removed_target)
+	await _tree().process_frame
+	check(not is_instance_valid(removed_player), "sfx_on player freed when target leaves tree")
+	removed_target.free()
+
+	# Case 2: target freed mid-sound
+	var freed_target: Node3D = Node3D.new()
+	_tree().root.add_child(freed_target)
+	audio.sfx_on("Follow", freed_target)
+	var freed_player: AudioStreamPlayer3D = freed_target.get_child(0) as AudioStreamPlayer3D
+	check(freed_player != null and freed_player.playing, "sfx_on playing before free")
+	freed_target.free()
+	await _tree().process_frame
+	check(not is_instance_valid(freed_player), "sfx_on player freed when target is freed")
+	await _discard(audio)
+	_restore_buses(saved_buses)
+
+
+func test_loop_player_is_caller_owned_and_duplicates_stream() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	var s_path: String = _save_wav("LoopTest")
+	var audio: Node = await _add(_audio(_table({"Engine": s_path})))
+	var shared: AudioStreamWAV = load(s_path) as AudioStreamWAV
+	check_eq(shared.loop_mode, AudioStreamWAV.LOOP_DISABLED, "source WAV starts non-looping")
+
+	var unparented: AudioStreamPlayer = audio.loop_player("Engine") as AudioStreamPlayer
+	check(unparented != null, "loop_player returns AudioStreamPlayer without attach_to")
+	if unparented != null:
+		check(not unparented.playing, "loop_player starts stopped")
+		check(unparented.get_parent() == null, "loop_player is unparented")
+		check_eq(unparented.bus, &"SFX", "loop_player uses SFX bus")
+		_check_db_eq(unparented.volume_db, 0.0, "loop_player starts at 0 dB")
+		var dup_wav: AudioStreamWAV = unparented.stream as AudioStreamWAV
+		check(dup_wav != null and dup_wav != shared, "loop_player duplicates stream")
+		if dup_wav != null:
+			check_eq(dup_wav.loop_mode, AudioStreamWAV.LOOP_FORWARD, "duplicate enables looping")
+			check(dup_wav.loop_end > 0, "duplicate sets loop_end to sample count")
+		check_eq(shared.loop_mode, AudioStreamWAV.LOOP_DISABLED, "shared WAV stays non-looping")
+		unparented.free()
+
+	var holder: Node3D = Node3D.new()
+	_tree().root.add_child(holder)
+	var attached: AudioStreamPlayer3D = audio.loop_player("Engine", holder) as AudioStreamPlayer3D
+	check(attached != null, "loop_player returns AudioStreamPlayer3D with attach_to")
+	if attached != null:
+		check_eq(attached.get_parent(), holder, "attached loop_player parented to attach_to")
+		check(not attached.playing, "attached loop_player starts stopped")
+		check_eq(attached.bus, &"SFX", "attached loop_player uses SFX bus")
+		attached.play()
+		await _tree().process_frame
+		check(attached.playing and is_instance_valid(attached), "component leaves player alive")
+		attached.stop()
+		attached.free()
+	_tree().root.remove_child(holder)
+	holder.free()
+	await _discard(audio)
+	_restore_buses(saved_buses)
+
+
+func test_loop_player_follows_volume_changes_anywhere_and_survives_free() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	_remove_saved_volumes()
+	var s_path: String = _save_wav("LoopVol")
+	var audio: Node = await _add(_audio(_table({"Hum": s_path}), SETTINGS_PATH))
+	var elsewhere: Node = Node.new()
+	_tree().root.add_child(elsewhere)
+	var player: AudioStreamPlayer = audio.loop_player("Hum") as AudioStreamPlayer
+	elsewhere.add_child(player)
+	player.play()
+	audio.set_volumes(0.5, 1.0, 0.4)
+	_check_db_eq(
+		AudioServer.get_bus_volume_db(AudioServer.get_bus_index(&"Master")),
+		linear_to_db(0.5),
+		"Master bus updated for elsewhere loop_player",
+	)
+	_check_db_eq(
+		AudioServer.get_bus_volume_db(AudioServer.get_bus_index(&"SFX")),
+		linear_to_db(0.4),
+		"SFX bus updated for elsewhere loop_player",
+	)
+	check(player.bus == &"SFX" and player.playing, "elsewhere loop_player stays on SFX bus")
+	player.stop()
+	elsewhere.remove_child(player)
+	player.free()
+	audio.set_volumes(0.8, 1.0, 0.7)
+	_tree().root.remove_child(elsewhere)
+	elsewhere.free()
+	await _discard(audio)
+	_remove_saved_volumes()
+	_restore_buses(saved_buses)
+
+
+func test_stream_for_and_unknown_helpers_share_single_warning() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	var s_path: String = _save_wav("DoorCreak")
+	var audio: Node = await _add(_audio(_table({"DoorCreak": s_path})))
+	var target: Node3D = Node3D.new()
+	_tree().root.add_child(target)
+
+	var found: AudioStream = audio.stream_for("DoorCreak")
+	check(found != null and found == load(s_path), "stream_for returns cached AudioStream")
+
+	take_warnings()
+	check(audio.stream_for("Missing") == null, "stream_for returns null for missing")
+	audio.sfx("Missing")
+	audio.sfx_on("Missing", target)
+	check(audio.loop_player("Missing") == null, "loop_player returns null for missing")
+	check(audio.loop_player("Missing", target) == null, "attached loop_player returns null")
+	var warnings: PackedStringArray = take_warnings()
+	check_eq(warnings.size(), 1, "one shared warning across all helpers: %s" % [warnings])
+	if warnings.size() == 1:
+		check(warnings[0].contains("NmgAudio:"), "warning prefixed with NmgAudio:")
+		check(warnings[0].contains("Missing"), "warning names Missing")
+	check_eq(target.get_child_count(), 0, "no player attached for missing sound")
+	_tree().root.remove_child(target)
+	target.free()
+	await _discard(audio)
+	_restore_buses(saved_buses)
+
+
+func test_current_music_tracks_active_track_and_ignores_unknown() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	var m_path: String = _save_wav("ForestThemeCur")
+	var audio: Node = await _add(_audio(_table({"ForestTheme": m_path})))
+	check_eq(audio.current_music(), &"", "current_music starts empty")
+	audio.music("ForestTheme")
+	check_eq(audio.current_music(), &"ForestTheme", "current_music updates on valid track")
+	take_warnings()
+	audio.music("UnknownTrack")
+	var warnings: PackedStringArray = take_warnings()
+	check_eq(warnings.size(), 1, "unknown track warns once")
+	check_eq(audio.current_music(), &"ForestTheme", "current_music unchanged on unknown track")
+	await _discard(audio)
 	_restore_buses(saved_buses)
