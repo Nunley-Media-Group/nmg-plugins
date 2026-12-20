@@ -1,15 +1,17 @@
-"""The finalize ``import_godot`` step for a mesh asset (#249 FR1, AC1, AC2).
+"""The finalize ``import_godot`` step for a mesh asset (#249 FR1, AC1, AC2; #314 collision).
 
 ``import_variants`` lands both exported variants in the Godot project:
 
 1. Checks both variants (sidecar, ``.glb``, and every declared material variant) before writing
    anything, then writes each variant's material-variant ``.tres`` files
-   (``material_variants.py``).
+   (``material_variants.py``) and per-class collision ``.glb.import`` settings (``collision.py``).
 2. Runs ``godot --headless --import`` once for the project.
 3. Runs ``probe_asset.gd`` once per variant on ``<Variant>/<Name>.glb``.
 4. Compares the probe with that variant's ``nmg-asset.json`` ``meshes``: the same mesh names,
    equal ``tris``, equal ``material_slots``, and bounds within 0.001 m. Any difference raises
    ``import_godot.mismatch`` naming the mesh and the field.
+5. Verifies the probe's ``collision`` entries against the asset class rule. Any missing, extra,
+   duplicated, or wrong-type shape raises ``import_godot.collision_mismatch``.
 """
 
 from __future__ import annotations
@@ -21,6 +23,13 @@ from typing import Any, Final, NoReturn, cast
 
 from nmg_game_dev.pipeline.errors import PipelineError
 
+from .collision import (
+    collision_rule_for,
+    glb_mesh_paths,
+    godot_node_name,
+    verify_collision,
+    write_collision_settings,
+)
 from .material_variants import plan_variant_materials, sidecar_entries, write_planned
 from .project import res_path
 from .runner import GodotRunner, import_project, run_probe
@@ -43,18 +52,24 @@ def import_variants(
     name: str,
     variant_dirs: Mapping[str, Path],
     sidecar: Mapping[str, Any] | None = None,
+    asset_class: str | None = None,
     timeout: float | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Import and verify both variants. Returns ``{Desktop|Mobile: {resource_path, meshes, ...}}``.
+    """Import and verify both variants.
+
+    Returns ``{Desktop|Mobile: {resource_path, meshes, material_variants, collision}}``.
 
     ``variant_dirs`` maps ``Desktop`` and ``Mobile`` to their export folders inside ``project``.
     ``sidecar`` is the parsed ``nmg-variants.json`` (its ``material_variants`` lists are used).
+    ``asset_class`` selects the per-class collision rule; when omitted, it is read from
+    ``sidecar["class"]`` or the variant ``nmg-asset.json``.
     """
     expected: dict[str, list[dict[str, Any]]] = {}
     planned: dict[str, list[tuple[Path, str]]] = {}
+    classes: dict[str, str | None] = {}
     for variant in VARIANTS:
         folder = variant_dirs[variant]
-        expected[variant] = _expected_meshes(folder / ASSET_SIDECAR, variant)
+        expected[variant], classes[variant] = _expected_variant(folder / ASSET_SIDECAR, variant)
         glb = folder / f"{name}.glb"
         if not glb.is_file():
             raise PipelineError(
@@ -66,6 +81,8 @@ def import_variants(
         planned[variant] = plan_variant_materials(
             project, folder, name, sidecar_entries(sidecar or {}, variant)
         )
+    resolved_class = _resolve_asset_class(asset_class, sidecar, classes)
+    rule = collision_rule_for(resolved_class)
     # Both variants are valid: only now does anything in the project change.
     materials = {
         variant: [
@@ -74,6 +91,10 @@ def import_variants(
         ]
         for variant in VARIANTS
     }
+    for variant in VARIANTS:
+        glb = variant_dirs[variant] / f"{name}.glb"
+        fallback_names = [str(mesh["name"]) for mesh in expected[variant]]
+        write_collision_settings(glb, glb_mesh_paths(glb, fallback_names), rule)
 
     import_project(runner, project, timeout=timeout)
 
@@ -90,22 +111,20 @@ def import_variants(
         )
         measured = _measured_meshes(probe, variant)
         compare_meshes(variant, expected[variant], measured)
+        collision = _measured_collision(probe, variant)
+        collision_summary = verify_collision(variant, expected[variant], collision, rule)
         results[variant] = {
             "resource_path": resource,
             "meshes": measured,
             "material_variants": materials[variant],
+            "collision": collision_summary,
         }
     return results
 
 
-_INVALID_NODE_CHARS: Final = '.:@/"%'
-
-
 def node_name(name: str) -> str:
     """Return ``name`` as Godot's glTF importer names the node (invalid characters become ``_``)."""
-    for char in _INVALID_NODE_CHARS:
-        name = name.replace(char, "_")
-    return name
+    return godot_node_name(name)
 
 
 def compare_meshes(
@@ -140,7 +159,7 @@ def compare_meshes(
                 _mismatch(variant, mesh_name, f"bounds.{corner}", want_corner, got_corner)
 
 
-def _expected_meshes(path: Path, variant: str) -> list[dict[str, Any]]:
+def _expected_variant(path: Path, variant: str) -> tuple[list[dict[str, Any]], str | None]:
     try:
         data: Any = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -159,7 +178,32 @@ def _expected_meshes(path: Path, variant: str) -> list[dict[str, Any]]:
             "each mesh's name, tris, material_slots and bounds.",
             stage=_STAGE,
         )
-    return [_mesh_record(item, f"{path}") for item in cast(list[object], meshes)]
+    raw_class = data.get("class") if isinstance(data, dict) else None
+    asset_class = raw_class if isinstance(raw_class, str) and raw_class else None
+    return [_mesh_record(item, f"{path}") for item in cast(list[object], meshes)], asset_class
+
+
+def _resolve_asset_class(
+    explicit: str | None,
+    sidecar: Mapping[str, Any] | None,
+    variant_classes: Mapping[str, str | None],
+) -> str:
+    if explicit:
+        return explicit
+    if sidecar is not None:
+        raw = sidecar.get("class")
+        if isinstance(raw, str) and raw:
+            return raw
+    for variant in VARIANTS:
+        value = variant_classes.get(variant)
+        if value:
+            return value
+    raise PipelineError(
+        code="import_godot.mismatch",
+        message="Cannot determine asset class for collision generation (missing from sidecars).",
+        remediation="Rerun the export step so nmg-asset.json and nmg-variants.json record class.",
+        stage=_STAGE,
+    )
 
 
 def _measured_meshes(probe: Mapping[str, Any], variant: str) -> list[dict[str, Any]]:
@@ -173,6 +217,31 @@ def _measured_meshes(probe: Mapping[str, Any], variant: str) -> list[dict[str, A
             stage=_STAGE,
         )
     return [_mesh_record(item, f"the {variant} probe") for item in cast(list[object], meshes)]
+
+
+def _measured_collision(probe: Mapping[str, Any], variant: str) -> list[dict[str, str]]:
+    raw = probe.get("collision")
+    if not isinstance(raw, list):
+        raise PipelineError(
+            code="import_godot.import_failed",
+            message=f"The {variant} probe reported no collision list.",
+            remediation="Read the Godot output, confirm probe_asset.gd ran on the .glb, then "
+            "rerun.",
+            stage=_STAGE,
+        )
+    records: list[dict[str, str]] = []
+    for item in cast(list[object], raw):
+        if not isinstance(item, dict):
+            raise _malformed(f"the {variant} probe", "a collision entry is not an object")
+        entry = cast(dict[str, Any], item)
+        try:
+            mesh_owner = str(entry["mesh"])
+            body_type = str(entry["body_type"])
+            shape_type = str(entry["shape_type"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise _malformed(f"the {variant} probe", f"a collision entry lacks {error}") from error
+        records.append({"mesh": mesh_owner, "body_type": body_type, "shape_type": shape_type})
+    return records
 
 
 def _mesh_record(item: object, source: str) -> dict[str, Any]:

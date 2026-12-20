@@ -267,8 +267,29 @@ variant:
   scene against it. `nmg-variants.json` names the variant files `Desktop/<Name>.glb` and
   `Mobile/<Name>.glb`.
 - In Godot, each variant is the scene `res://assets/<Category>/<Name>/<Variant>/<Name>.glb`. Godot
-  imports it with LOD generation on; nothing else is created beside it except the material-variant
-  `.tres` files (section 4).
+  imports it with LOD generation on; `import_godot` writes `<Name>.glb.import` before running
+  `godot --headless --import` so each class gets its collision shapes without renaming Blender
+  meshes (`-col`/`-colonly` suffixes are not used). Nothing else is created beside it except the
+  material-variant `.tres` files (section 4) and Godot's `.glb.import` file.
+
+### Per-class collision
+
+`import_godot` sets Godot's per-mesh physics subresource options in each variant's `<Name>.glb.import`
+(`generate/physics=true`, `physics/body_type=0` for `StaticBody3D`) and verifies the imported
+shapes with `probe_asset.gd`:
+
+| Asset class | Body | Shape | Godot `physics/shape_type` |
+|---|---|---|---|
+| `environment_piece` | `StaticBody3D` | `ConcavePolygonShape3D` (trimesh) | `2` |
+| `small_prop`, `standard_prop`, `hero_prop` | `StaticBody3D` | `ConvexPolygonShape3D` (simple convex hull) | `1` |
+| `character` | none | none (any stale physics keys are stripped) | — |
+| `terrain` | `StaticBody3D` | `HeightMapShape3D` (section 9, unchanged) | — |
+
+The Mobile variant generates collision from its own reduced meshes. Collision nodes are ignored by
+the mesh name/tris/material-slot/bounds comparison. The `import_godot` step result includes
+`collision: {shape_type, count}` per variant. Rerunning `import_godot` on an asset imported before
+these settings were added rewrites its `.glb.import` and regenerates collision; a matching
+`.glb.import` is left untouched and served from cache.
 
 ### Variant references in game code
 
@@ -476,6 +497,7 @@ needs an open editor.
 | `import_godot.project_missing` | No `project.godot` in the export root or any folder above it. | Run `/onboard-consumer` to create `game/project.godot`, or pass an export root inside the Godot project (`game/assets`). |
 | `import_godot.import_failed` | `godot --headless --path game --import` exited non-zero or printed an `ERROR:` line. The first such line is in the message. | Fix the file the error names (usually a malformed `.glb` or `.import`), then rerun `import_godot`. |
 | `import_godot.mismatch` | A probed variant's mesh names, triangle counts, material slots, or bounds (within 1 mm) differ from its `nmg-asset.json`, or a terrain chunk is missing. The message names the mesh and the field. | Rerun finalize with `force` so the variant is re-exported and re-imported. If it persists, check the export settings in section 7. |
+| `import_godot.collision_mismatch` | A probed variant is missing a collision shape, has an extra or unexpected shape, or has the wrong body/shape type for its asset class. The message names the variant, the mesh, the expected shape type, and what was imported. | Rerun `import_godot` with `force` so the `.glb.import` settings are rewritten and Godot regenerates collision. |
 | `import_godot.terrain_height_mismatch` | A terrain scene's collision or chunk height range differs from the sidecar by more than 5 cm. | Re-export the terrain with `force`. If it persists, check the heightmap encoding and the spacing in `nmg-variants.json`. |
 | `import_anims.clip_mismatch` | An imported clip is absent from its `AnimationLibrary`, or its frame count differs from the sidecar. The message names the clip, the expected value, and the measured value. | Re-export the clip, then rerun `import_anims` with `force`. |
 | `import_anims.failed` | The clip import or its probe failed. | Run `godot --headless --path game --import` and read its errors, confirm the clip `.glb` files exist, then rerun `import_anims`. |
