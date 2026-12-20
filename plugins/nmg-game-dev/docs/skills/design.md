@@ -9,12 +9,13 @@ installs into the project as `docs/nmg-game-dev/design-contract.md`.
 
 ```
 python -m nmg_game_dev.design sync [--project DIR]
-python -m nmg_game_dev.design scaffold [--project DIR]
+python -m nmg_game_dev.design scaffold [--project DIR] [NAME ...]
 
 1. sync: parse every docs/design/**/*.md, check it, and report every error (exit 1, no write)
 2. sync: merge with the previous backlog, write docs/design/backlog.json atomically, print one line per entry
-3. scaffold: for each region, mission, and system that is not orphaned, write its Godot file
-   (.tscn, .tres, or .gd) unless it already exists, then print one line per item
+3. scaffold: for each region, mission, and system that is not orphaned (or only the named entries
+   when `NAME` arguments are given), write its Godot file (.tscn, .tres, or .gd) unless it already
+   exists, then print one line per item
 4. scaffold: write the backlog once, with the items' new statuses
 ```
 
@@ -27,6 +28,7 @@ sync. Scaffold writes text files directly into `game/`; it never starts Godot.
 |---------|------|---------|
 | `sync` | `--project DIR` | Project root. Default: `CLAUDE_PROJECT_DIR` when set, else the working directory. |
 | `scaffold` | `--project DIR` | Same as for `sync`. |
+| `scaffold` | `NAME ...` | Optional entry name(s) or asset name(s) to scaffold. Omit to scaffold all non-orphaned regions, missions, and systems. |
 
 Asset entries (`character`, `vehicle`, `prop`, `environment`) are not scaffolded. Finalize builds them.
 
@@ -45,6 +47,7 @@ created <type> <asset_name>: <file path>
 unchanged <type> <asset_name>: <file path>
 skipped <type> <asset_name>: <source>
 error design.scaffold_failed <asset_name>: <error>
+error design.unknown_entry <name>: <message>
 error design.unknown_reference <asset_name>: <message>
 ```
 
@@ -64,7 +67,7 @@ error <code> <source>: <field> — <message>
 | `sync` | 0 | Backlog written. |
 | `sync` | 1 | A file has an error, or `docs/design/` is missing. The backlog is unchanged. |
 | `scaffold` | 0 | Every item was created, unchanged, or skipped. |
-| `scaffold` | 1 | At least one `design.scaffold_failed` or `design.unknown_reference`, and the other items still ran; or `design.godot_project_missing`. |
+| `scaffold` | 1 | An unknown or asset entry name (`design.unknown_entry`, nothing written); at least one `design.scaffold_failed` or `design.unknown_reference`, and the other items still ran; or `design.godot_project_missing`. |
 
 ## Scaffolded files
 
@@ -95,6 +98,7 @@ sound the Audio component plays as that region's theme. See
 | `design.invalid_field` | A value breaks its rule, for example a `system` `template` other than `audio`, or a region `music` that is not a non-empty string. | Correct the value the line names, then rerun sync. |
 | `design.duplicate_name` | Two entries derive the same asset name. | Rename one `name`, then rerun sync. |
 | `design.invalid_name` | `name` yields no valid asset name. | Use words that form a PascalCase name starting with a letter, then rerun sync. |
+| `design.unknown_entry` | A name passed to `scaffold` matches no backlog entry or matches an asset entry (exit 1, nothing written). | Fix the name (use the exact entry name or asset name of a region, mission, or system), then rerun scaffold. |
 | `design.unknown_reference` | `depends_on` or `region` names no entry. | Fix the name, or add the design file, then rerun sync. |
 | `design.scaffold_failed` | Writing one item's file failed. | Fix the error on the line, then rerun scaffold. Items already created report `unchanged`. |
 | `design.godot_project_missing` | `game/project.godot` does not exist (exit 1). | Run `/onboard-consumer`, then rerun scaffold. |

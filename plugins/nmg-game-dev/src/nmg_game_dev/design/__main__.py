@@ -1,16 +1,19 @@
 """Command line for the design backlog (#112).
 
     python -m nmg_game_dev.design sync [--project DIR]
-    python -m nmg_game_dev.design scaffold [--project DIR]
+    python -m nmg_game_dev.design scaffold [--project DIR] [NAME ...]
 
 ``sync`` parses ``docs/design/**/*.md`` into ``docs/design/backlog.json`` and prints one
 ``<status> <type> <asset_name>: <source>`` line per entry.  On any ``design.*`` error it prints
 every error line and writes nothing.  ``scaffold`` writes the region scenes, mission resources,
 and system scripts into the Godot project at ``game/`` and prints ``created``, ``unchanged``,
-``skipped``, or ``error`` lines.
+``skipped``, or ``error`` lines.  Optional ``NAME`` arguments limit ``scaffold`` to the matching
+entries (by exact entry name or asset name); any unknown name or asset entry prints
+``error design.unknown_entry`` and exits 1 with nothing written.
 
-Exit codes: 0 success; 1 a design error, a failed item, a missing or unreadable backlog, or a
-missing ``game/project.godot`` (``design.godot_project_missing``).
+Exit codes: 0 success; 1 a design error, a failed item, an unknown or non-scaffoldable name
+(``design.unknown_entry``), a missing or unreadable backlog, or a missing ``game/project.godot``
+(``design.godot_project_missing``).
 """
 
 from __future__ import annotations
@@ -43,9 +46,25 @@ def build_parser() -> argparse.ArgumentParser:
     _add_project_argument(sync)
 
     scaffold = commands.add_parser(
-        "scaffold", help="Write the region, mission, and system files into game/."
+        "scaffold",
+        help="Write region, mission, and system files into game/.",
+        description=(
+            "Write region, mission, and system files into game/. Pass optional entry names "
+            "(exact entry name or asset name) to scaffold only those entries; unknown names or "
+            "asset entries fail with design.unknown_entry and exit 1 before anything is written."
+        ),
     )
     _add_project_argument(scaffold)
+    scaffold.add_argument(
+        "names",
+        nargs="*",
+        metavar="NAME",
+        help=(
+            "Optional entry name(s) or asset name(s) to scaffold. Omit to scaffold all "
+            "non-orphaned regions, missions, and systems. Exits 1 with design.unknown_entry if "
+            "any name is unknown or names an asset entry."
+        ),
+    )
     return parser
 
 
@@ -70,7 +89,7 @@ def main(
     root = args.project if args.project is not None else project_root()
     if args.command == "sync":
         return _sync(root, out, err)
-    return _scaffold(root, out, err)
+    return _scaffold(root, out, err, args.names)
 
 
 def _sync(root: Path, out: TextIO, err: TextIO) -> int:
@@ -93,10 +112,10 @@ def _sync(root: Path, out: TextIO, err: TextIO) -> int:
     return EXIT_OK
 
 
-def _scaffold(root: Path, out: TextIO, err: TextIO) -> int:
+def _scaffold(root: Path, out: TextIO, err: TextIO, names: Sequence[str] = ()) -> int:
     report = ScaffoldReport()
     try:
-        run_scaffold(root, report)
+        run_scaffold(root, report, names=names or None)
     except FileNotFoundError:
         err.write(
             f"ERROR: {backlog_path(root)} does not exist. Run `python -m nmg_game_dev.design sync` "

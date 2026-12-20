@@ -24,12 +24,13 @@ in `docs/design-contract.md`.
    Relay every line it prints, verbatim and in order. If it exits 1, the error lines name each file
    and field. Relay them, then stop. Do not run scaffold against the old backlog. Fix the files
    named, then rerun sync.
-2. Run scaffold:
-   `uv run --project "${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-<plugin-root>}}" python -m nmg_game_dev.design scaffold`
+2. Run scaffold (pass entry name(s) or asset name(s) when the developer asks to scaffold specific
+   entries; omit names to scaffold every non-orphaned region, mission, and system):
+   `uv run --project "${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-<plugin-root>}}" python -m nmg_game_dev.design scaffold [NAME ...]`
    Relay every line it prints, verbatim and in order, including `unchanged` and `skipped` lines.
 3. Report the outcome from the exit code. Exit 0: every item was created, unchanged, or skipped. Exit
-   1: name each `error` line (`design.scaffold_failed`, `design.unknown_reference`, or
-   `design.godot_project_missing`), then stop.
+   1: name each `error` line (`design.unknown_entry`, `design.scaffold_failed`,
+   `design.unknown_reference`, or `design.godot_project_missing`), then stop.
 
 Add `--project <dir>` to either command only when the developer names another project directory. The
 default root is `${PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-.}}` (current directory). Scaffold never overwrites an existing file.
@@ -53,6 +54,9 @@ retry a failed item, and do not edit `backlog.json` by hand.
   then rerun sync.
 - `design.invalid_name`: the `name` yields no valid asset name. Change the `name` so its words form a
   PascalCase name that starts with a letter, then rerun sync.
+- `design.unknown_entry`: a name passed to scaffold matches no backlog entry (by exact entry name
+  or asset name) or matches an asset entry (`character`, `vehicle`, `prop`, `environment`). Nothing
+  was written and the backlog is unchanged. Fix the name, then rerun scaffold.
 - `design.unknown_reference`: a `depends_on` or `region` names no entry. Fix the name, or add the
   missing design file, then rerun sync.
 - `design.dir_missing`: `docs/design/` does not exist. Run `/onboard-consumer` to create it, or create
@@ -68,5 +72,5 @@ retry a failed item, and do not edit `backlog.json` by hand.
 
 ## Test fixtures
 
-- `tests/bdd/features/design.feature` (SCN001 to SCN007), bound in `tests/bdd/test_design_bdd.py`.
+- `tests/bdd/features/design.feature` (SCN001 to SCN008), bound in `tests/bdd/test_design_bdd.py`.
 - `tests/unit/design/test_cli.py`: the report lines and exit codes for sync and scaffold.

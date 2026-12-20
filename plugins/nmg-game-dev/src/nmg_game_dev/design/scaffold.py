@@ -48,6 +48,7 @@ from .paths import backlog_path
 SCAFFOLD_TYPES: Final = ("region", "mission", "system")
 SCAFFOLD_FAILED: Final = "design.scaffold_failed"
 UNKNOWN_REFERENCE: Final = "design.unknown_reference"
+UNKNOWN_ENTRY: Final = "design.unknown_entry"
 PROJECT_MISSING: Final = "design.godot_project_missing"
 GAME_DIR: Final = "game"
 MISSION_SCRIPT: Final = "res://addons/nmg_game_dev/nmg_mission_definition.gd"
@@ -113,19 +114,28 @@ def run_scaffold(
     *,
     statuses: Collection[str] | None = None,
     include_planned_audio: bool = False,
+    names: Collection[str] | None = None,
 ) -> None:
-    """Scaffold every non-orphaned region, mission, and system entry under ``root``.
+    """Scaffold non-orphaned region, mission, and system entries under ``root``.
 
-    ``statuses`` limits the run to entries whose backlog status is in it (conversion passes
-    ``{"scaffolded"}``); entries outside it produce no line unless ``include_planned_audio`` is
-    True and the entry is a ``planned`` Audio system (#313). Raises ``FileNotFoundError`` when the
-    backlog is missing, ``ValueError`` when it is unreadable, and ``PipelineError``
-    (``design.godot_project_missing``) when ``game/project.godot`` is missing.
+    ``names`` limits the run to entries matching those exact entry names or asset names (#327).
+    Every name is resolved before ``game/`` or the backlog is written; any unknown name or asset
+    entry records ``design.unknown_entry`` and returns without writing. ``statuses`` limits the run
+    to entries whose backlog status is in it (conversion passes ``{"scaffolded"}``); entries outside
+    it produce no line unless ``include_planned_audio`` is True and the entry is a ``planned``
+    Audio system (#313). Raises ``FileNotFoundError`` when the backlog is missing, ``ValueError``
+    when it is unreadable, and ``PipelineError`` (``design.godot_project_missing``) when
+    ``game/project.godot`` is missing.
     """
     path = backlog_path(root)
     if not path.is_file():
         raise FileNotFoundError(path)
     entries = backlog.load(path)
+    selected: set[str] | None = None
+    if names:
+        selected = _resolve_names(entries, names, report)
+        if report.failed:
+            return
     game = root / GAME_DIR
     if not (game / PROJECT_FILE).is_file():
         raise PipelineError(
@@ -135,12 +145,14 @@ def run_scaffold(
             "`python -m nmg_game_dev.design scaffold`.",
             stage="design",
         )
-    names = _asset_names(entries)
+    asset_names = _asset_names(entries)
     terrains = _terrains(entries)
     marked: dict[str, str] = {}
     try:
         for entry in entries:
             if entry.type not in SCAFFOLD_TYPES:
+                continue
+            if selected is not None and entry.asset_name not in selected:
                 continue
             if (
                 statuses is not None
@@ -175,7 +187,7 @@ def run_scaffold(
             shown = f"{GAME_DIR}/{target_path(entry).as_posix()}"
             try:
                 created = _write_new(
-                    game / target_path(entry), _render(entry, game, names, terrains)
+                    game / target_path(entry), _render(entry, game, asset_names, terrains)
                 )
             except OSError as error:
                 _record_failure(report, entry, f"{shown}: {error}")
@@ -390,6 +402,42 @@ def audio_system_script(entry: Entry) -> str:
 
 def _string_name(value: str) -> str:
     return "&" + godot_string(value)
+
+
+def _resolve_names(
+    entries: list[Entry], names: Collection[str], report: ScaffoldReport
+) -> set[str]:
+    """Match each requested name to an entry's ``name`` or ``asset_name`` exactly (#327)."""
+    by_name = {entry.name: entry for entry in entries}
+    by_asset_name = {entry.asset_name: entry for entry in entries}
+    selected: set[str] = set()
+    for target in dict.fromkeys(names):
+        entry = by_asset_name.get(target) or by_name.get(target)
+        if entry is None:
+            report.failed = True
+            report.lines.append(
+                ScaffoldLine(
+                    "error",
+                    "",
+                    target,
+                    "no backlog entry has this name or asset name",
+                    UNKNOWN_ENTRY,
+                )
+            )
+        elif entry.type not in SCAFFOLD_TYPES:
+            report.failed = True
+            report.lines.append(
+                ScaffoldLine(
+                    "error",
+                    entry.type,
+                    target,
+                    f"{entry.type} is an asset entry; asset entries are not scaffolded",
+                    UNKNOWN_ENTRY,
+                )
+            )
+        else:
+            selected.add(entry.asset_name)
+    return selected
 
 
 def _asset_names(entries: list[Entry]) -> dict[str, str]:
