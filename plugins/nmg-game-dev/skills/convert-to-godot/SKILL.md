@@ -69,6 +69,9 @@ The full reference is `docs/skills/convert-to-godot.md`.
   (names are compared case-insensitively). Keep exactly one, then rerun.
 - `convert.sidecar_invalid` → restore the asset's `Mobile/nmg-asset.json` from git, then rerun.
 - `audio.ffmpeg_not_found` → install ffmpeg or set `FFMPEG_BIN`, then rerun to import the music.
+- `audio.encoder_missing` → the resolved ffmpeg cannot encode `libvorbis`. Run
+  `brew install ffmpeg-full` and set `FFMPEG_BIN=/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg` (keg-only,
+  not on `PATH`), then rerun.
 - `onboard.*` → follow the onboarding remediation (see `/onboard-consumer`), then rerun.
 - Any finalize, audio, or `design.*` code → follow the remediation in the report row, then rerun.
 - `convert.settings_invalid` → fix the JSON in `.claude/settings.json` or

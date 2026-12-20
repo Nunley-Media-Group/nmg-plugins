@@ -96,7 +96,9 @@ from the previous engine target to Godot, use `/convert-to-godot`, which runs th
      `/Applications/Godot.app`). Relay its remediation: install Godot 4 or set `GODOT_BIN`. Finalize,
      audio import, and ship need it.
    - `ffmpeg_binary` is skipped when ffmpeg is not found (`FFMPEG_BIN`, then PATH). Relay its
-     remediation: install ffmpeg or set `FFMPEG_BIN`. Music import needs it.
+     remediation: install ffmpeg or set `FFMPEG_BIN`. Music import needs it. When ffmpeg is found,
+     onboarding checks `ffmpeg -encoders` for `libvorbis` and fails with `audio.encoder_missing` if
+     missing (`brew install ffmpeg-full` and set `FFMPEG_BIN=/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg`).
 
    Offer to re-run with `--refresh` when there is drift, and do so only if the developer agrees.
 
