@@ -1,10 +1,11 @@
 """The Godot onboarding steps: project file, export presets, and tool checks (#249 FR10, AC10).
 
 ``ensure_godot_project`` creates ``<game>/project.godot`` with the Compatibility renderer for mobile
-and web, the ``nmg_game_dev`` editor plugin, and the ``NmgAssets`` and ``NmgLaunch`` autoloads
-(#251). On an existing file it
-adds missing keys (``refreshed``) and reports a framework key with another value as ``drift``,
-leaving it alone unless ``refresh``. ``[editor_plugins] enabled`` is checked by membership: other
+and web, the ``nmg_game_dev`` editor plugin, the ``NmgAssets`` and ``NmgLaunch`` autoloads
+(#251), and ``[input]`` defaults for ``ui_accept`` and ``ui_cancel`` with gamepad buttons
+(#322). On an existing file it adds missing keys (``refreshed``) and reports a framework key with
+another value as ``drift``, leaving it alone unless ``refresh``. The ``[input]`` actions are added
+when missing but never drift-checked. ``[editor_plugins] enabled`` is checked by membership: other
 plugins may be enabled too, and ``refresh`` adds ``nmg_game_dev`` to the list without removing
 them. ``ensure_export_presets`` writes ``<game>/export_presets.cfg`` when missing and treats any
 byte difference as drift. ``find_godot`` and ``find_ffmpeg`` report the
@@ -59,6 +60,53 @@ DRIFT_CHECKED: Final[dict[ConfigKey, str]] = {
 PLUGINS_KEY: Final[ConfigKey] = ("editor_plugins", "enabled")
 """Compared by membership: the consumer may enable other editor plugins beside nmg_game_dev."""
 
+_KEY_ENTER: Final = 4194309
+_KEY_KP_ENTER: Final = 4194310
+_KEY_SPACE: Final = 32
+_KEY_ESCAPE: Final = 4194305
+_JOY_BUTTON_A: Final = 0
+_JOY_BUTTON_B: Final = 1
+
+
+def _input_key_event(keycode: int, *, unicode: int = 0) -> str:
+    return (
+        'Object(InputEventKey,"resource_local_to_scene":false,"resource_name":"",'
+        '"device":-1,"window_id":0,"alt_pressed":false,"shift_pressed":false,'
+        '"ctrl_pressed":false,"meta_pressed":false,"pressed":false,'
+        f'"keycode":{keycode},"physical_keycode":0,"key_label":0,"unicode":{unicode},'
+        '"location":0,"echo":false,"script":null)'
+    )
+
+
+def _input_joy_button_event(button_index: int) -> str:
+    return (
+        'Object(InputEventJoypadButton,"resource_local_to_scene":false,"resource_name":"",'
+        f'"device":-1,"button_index":{button_index},"pressure":0.0,"pressed":false,"script":null)'
+    )
+
+
+def _input_action(events: Sequence[str], *, deadzone: float = 0.5) -> str:
+    return f'{{"deadzone": {deadzone}, "events": [{", ".join(events)}]}}'
+
+
+INPUT_ACTIONS: Final[dict[ConfigKey, str]] = {
+    ("input", "ui_accept"): _input_action(
+        [
+            _input_key_event(_KEY_ENTER),
+            _input_key_event(_KEY_KP_ENTER),
+            _input_key_event(_KEY_SPACE, unicode=_KEY_SPACE),
+            _input_joy_button_event(_JOY_BUTTON_A),
+        ]
+    ),
+    ("input", "ui_cancel"): _input_action(
+        [
+            _input_key_event(_KEY_ESCAPE),
+            _input_joy_button_event(_JOY_BUTTON_B),
+        ]
+    ),
+}
+"""Default UI actions added when missing, never drift-checked (#322)."""
+
 GODOT_REMEDIATION: Final = "Install Godot 4 or set GODOT_BIN"
 FFMPEG_REMEDIATION: Final = "Install ffmpeg or set FFMPEG_BIN (needed to import music)"
 _KEY_LINE = re.compile(r"^(?P<key>[^=;\s][^=]*?)\s*=")
@@ -94,6 +142,7 @@ def required_keys(project_name: str) -> dict[ConfigKey, str]:
         ("", "config_version"): CONFIG_VERSION,
         ("application", "config/name"): godot_string(project_name),
         **DRIFT_CHECKED,
+        **INPUT_ACTIONS,
     }
 
 
@@ -110,6 +159,10 @@ def render_project(project_name: str) -> str:
                 ],
             ),
             ("editor_plugins", [("enabled", DRIFT_CHECKED[("editor_plugins", "enabled")])]),
+            (
+                "input",
+                [(key, value) for (_section, key), value in INPUT_ACTIONS.items()],
+            ),
             (
                 "rendering",
                 [

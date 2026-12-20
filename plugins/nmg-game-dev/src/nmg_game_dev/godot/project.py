@@ -154,22 +154,60 @@ def set_keys(text: str, updates: Mapping[ConfigKey, str]) -> str:
     return "".join(lines)
 
 
+def _value_end_line(lines: Sequence[str], start_index: int) -> int:
+    """Return the index after a key's value, spanning multi-line ``{}``/``[]``/``()`` blocks."""
+    line = lines[start_index]
+    eq = line.find("=")
+    depth = 0
+    in_string = False
+    escaped = False
+    index = start_index
+    pos = eq + 1 if eq != -1 else 0
+    while True:
+        current = lines[index]
+        for char in current[pos:]:
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    in_string = False
+                continue
+            if char == '"':
+                in_string = True
+            elif char in "{[(":
+                depth += 1
+            elif char in "}])":
+                depth = max(0, depth - 1)
+        if depth <= 0 or index + 1 >= len(lines):
+            return index + 1
+        index += 1
+        pos = 0
+
+
 def _section_end(lines: Sequence[str], section: str) -> int | None:
     """Return the insert index after the last key of ``section``, or None when it is absent."""
     current = ""
     present = section == ""
     insert: int | None = 0 if present else None
-    for index, line in enumerate(lines):
-        stripped = line.strip()
+    index = 0
+    while index < len(lines):
+        stripped = lines[index].strip()
         header = _SECTION.match(stripped)
         if header:
             current = header.group("name")
             if current == section:
                 present = True
                 insert = index + 1
+            index += 1
             continue
         if current == section and _KEY.match(stripped):
-            insert = index + 1
+            end = _value_end_line(lines, index)
+            insert = end
+            index = end
+            continue
+        index += 1
     return insert if present else None
 
 
