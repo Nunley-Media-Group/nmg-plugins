@@ -180,9 +180,12 @@ failure is reported at once with its code.
    holds the first such line.
 4. **Probe.** A GDScript probe (`extends SceneTree`, run with `-s`) loads each variant's `.glb` and
    prints one `NMG_RESULT {json}` line: every `MeshInstance3D`'s name, triangle count, material
-   slots, and bounds. Finalize compares it with the variant's `nmg-asset.json`. Any difference in
-   names, triangles, or slots, or bounds off by more than 1 mm, fails with `import_godot.mismatch`,
-   which names the mesh and the field.
+   slots, bounds, and material texture resource paths, plus collision shapes. Finalize compares the
+   geometry with the variant's `nmg-asset.json` and verifies each material texture resolves to its
+   sibling `T_*.png` file in that variant folder (never embedded or an extracted copy). Any
+   difference fails with `import_godot.mismatch`, which names the mesh, field, or material texture.
+   Each variant result includes `textures` (the probed texture resource paths per mesh and surface)
+   and `removed_files` (project-relative legacy extracted copies deleted on re-finalize).
 
 ## Request
 
@@ -230,7 +233,7 @@ import_godot → import_anims, and each step can also run alone:
 | `export` | Blender, read-only | `variants.blend` to `<Variant>/<Name>.glb`, the PNG sets, both `nmg-asset.json` files, and `nmg-variants.json` | Pre-export contract report, gated by `quality.contract_failed` |
 | `export_anims` | Blender, read-only | `checkpoint.blend` (the session's current actions) to `Animations/A_<Name>_<Clip>.glb` and `nmg-animations.json` | One `.glb` per clip, cached per clip. Fails with `finalize.clip_rig_mismatch`, `finalize.clip_name_duplicate`, `finalize.clip_name_invalid`, or `finalize.clip_loop_invalid` before any file is written |
 | `reimport` | Blender, factory startup | Exported `.glb` files | Re-import report per variant, gated by `quality.reimport_mismatch` |
-| `import_godot` | Godot, headless | Material-variant `.tres` files, per-class collision `.glb.import` settings, then `--import` and the asset probe | Outputs `desktop_resource_path` and `mobile_resource_path` (`res://assets/<Category>/<Name>/<Variant>/<Name>.glb`) and the probe results (including per-variant `collision: {shape_type, count}`) under `imports`. Fails with `godot.not_found`, `import_godot.project_missing`, `import_godot.import_failed`, `import_godot.mismatch`, or `import_godot.collision_mismatch` |
+| `import_godot` | Godot, headless | Verifies sibling `T_*.png` files exist, removes legacy extracted `<Name>_T_*.png` copies, writes material-variant `.tres` files, per-class collision `.glb.import` settings, and VRAM texture `.import` settings, then `--import` and the asset probe | Outputs `desktop_resource_path` and `mobile_resource_path` (`res://assets/<Category>/<Name>/<Variant>/<Name>.glb`) and the probe results (including per-variant `collision: {shape_type, count}`, `textures`, and `removed_files`) under `imports`. Fails with `godot.not_found`, `import_godot.project_missing`, `import_godot.texture_missing`, `import_godot.import_failed`, `import_godot.mismatch`, or `import_godot.collision_mismatch` |
 | `import_anims` | Godot, headless | Each changed clip's `.import` file (`importer="animation_library"`), then `--import` and the animation probe | Clip and frame-count check against the sidecar, failing with `import_anims.clip_mismatch` or `import_anims.failed`. Compatible-skeleton report |
 
 `export_anims` runs after `export`, and `import_anims` runs after `import_godot`. `finalize all` runs
@@ -440,8 +443,10 @@ before it still hit. `--force` (or `force` on the tools) ignores the cache and r
 
 The wait options are not part of any cache key, so changing them reuses every cached step. The
 `import_godot` key covers the collection, the category, the asset class, the collision version, the
-texture settings version, the export root, and the material-variants declaration (plus the bytes of
-each base-colour texture it names). The step version is part
+texture settings version, the external textures version, the export root, and the material-variants
+declaration (plus the bytes of each base-colour texture it names). The `export` key also covers the
+external textures version, so assets exported before external-URI GLB textures re-export and
+re-import automatically without `force`. The step version is part
 of every key, so no cache entry written before Godot became the engine can satisfy `import_godot`. Each batch item is cached under its own asset hash, exactly as a
 single collection is.
 
@@ -510,7 +515,8 @@ skipped. If none is executable, the job fails with `finalize.blender_not_found`.
 | `godot.not_found` | No Godot binary at `GODOT_BIN`, `godot` on `PATH`, or `/Applications/Godot.app`. | Install Godot 4 (latest stable) or set `GODOT_BIN` to its executable. |
 | `import_godot.project_missing` | No `project.godot` at or above `export_root`. | Run `/onboard-consumer` to create `game/project.godot`, or pass an export root inside the Godot project (`game/assets`). |
 | `import_godot.import_failed` | The headless `--import` exited non-zero or printed an `ERROR:` line. The first such line is in the message. | Fix the file the error names, then rerun `import_godot`. |
-| `import_godot.mismatch` | A probed variant's mesh names, triangles, material slots, or bounds differ from its `nmg-asset.json`, or a terrain chunk is missing. The message names the mesh and the field. | Rerun finalize with `force` so the variant is re-exported and re-imported. |
+| `import_godot.mismatch` | A probed variant's mesh names, triangles, material slots, bounds, or material texture resource paths differ from its `nmg-asset.json` / sibling `T_*.png` files, or a terrain chunk is missing. The message names the mesh and the field (or material and texture). | Rerun finalize with `force` so the variant is re-exported and re-imported. |
+| `import_godot.texture_missing` | A variant folder lacks a `T_*.png` file referenced by its `<Name>.glb`. Nothing was written, removed, or imported. | Rerun the export step so each variant folder holds every `T_*.png` referenced by `<Name>.glb`. |
 | `import_godot.collision_mismatch` | A probed variant is missing a collision shape, has an extra or unexpected shape, or has the wrong body/shape type for its asset class. The message names the variant, the mesh, the expected shape type, and what was imported. | Rerun `import_godot` with `force` so the `.glb.import` settings are rewritten and Godot regenerates collision. |
 | `import_godot.terrain_height_mismatch` | A terrain scene's collision or chunk height range differs from the sidecar by more than 5 cm. | Re-export the terrain with `force`. If it persists, check the heightmap encoding and the spacing in `nmg-variants.json`. |
 | `finalize.clip_name_invalid` | A clip's bare name (its action name minus any `@SK_<Name>` suffix) does not match `^[A-Za-z][A-Za-z0-9_]*$`. The message names it. Nothing was exported. | Rename the action to start with a letter and use only letters, digits, and underscores, then rerun. |
@@ -555,8 +561,10 @@ succeeds: `refreshed_tables` is empty and a `refresh_warning` carries the refres
 `refresh_texture_imports` applies the contract texture import settings (VRAM Compressed with
 mipmaps and `high_quality=false` for `T_*_BC`, `T_*_BC_<Variant>`, and `T_*_ORM`, explicit
 `normal_map=1` for `T_*_N`, and Lossless for terrain `T_<Name>_Splat` and `T_<Name>_Height`, plus
-any extracted `<glb_stem>_T_*` copies) to existing finalized asset folders without starting
-Blender. It also ensures `game/project.godot` enables both
+any legacy extracted `<glb_stem>_T_*` copies in assets not yet re-finalized) to existing finalized
+asset folders without starting Blender. Re-finalizing a mesh asset removes any legacy extracted
+copies because exported `.glb` files reference the sibling `T_*.png` files via external URIs.
+`refresh_texture_imports` does not delete files. It also ensures `game/project.godot` enables both
 `rendering/textures/vram_compression/import_s3tc_bptc=true` and
 `rendering/textures/vram_compression/import_etc2_astc=true`. Images outside finalized asset folders
 (such as UI art) are untouched.

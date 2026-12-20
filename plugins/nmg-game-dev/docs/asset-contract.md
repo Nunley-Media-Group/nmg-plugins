@@ -253,8 +253,12 @@ variant:
 - Terrain exports chunked meshes and a scene instead of one `.glb` per variant. See section 9.
 - glTF binary (`.glb`), one file per variant, selected objects only, mesh (and armature if rigged)
   only, modifiers applied, Y up (`export_yup`), at 1 unit = 1 m with the origin at the base centre
-  (section 2). The texture set is embedded in the `.glb` and also written as separate PNGs beside
-  it.
+  (section 2). The texture set is written as separate `T_*.png` files beside the `.glb`, and the
+  `.glb` references those sibling PNGs via relative external URIs (not embedded). Godot therefore
+  imports each texture once with no extracted copy, and material-variant `.tres` files share the
+  same normal and ORM resources. Re-finalizing an asset imported by an earlier version removes
+  any extracted `<Name>_T_*.png` copies and their `.import` files left beside `<Name>.glb`,
+  leaving all contract textures, material variants, sidecars, and unrelated images untouched.
 - Layout, relative to the export root the caller gives (`game/assets` in a consumer project):
   ```
   <Category>/<Name>/Desktop/<Name>.glb + T_*.png + nmg-asset.json
@@ -295,9 +299,9 @@ these settings were added rewrites its `.glb.import` and regenerates collision; 
 
 Headless Godot skips the editor's 3D texture detection, so `import_godot` and
 `refresh_texture_imports` write explicit `.import` settings for every contract `T_*` texture (and
-any extracted `<glb_stem>_T_*` image copy) inside finalized variant folders, while leaving images
-outside finalized asset folders (such as UI art) untouched and setting no project-wide texture
-importer default:
+any legacy extracted `<glb_stem>_T_*` copy left in an asset not yet re-finalized) inside finalized
+variant folders, while leaving images outside finalized asset folders (such as UI art) untouched
+and setting no project-wide texture importer default:
 
 | Texture kind | `compress/mode` | `compress/high_quality` | `compress/normal_map` | `mipmaps/generate` |
 |---|---|---|---|---|
@@ -526,7 +530,8 @@ needs an open editor.
 | `godot.not_found` | No Godot binary at `GODOT_BIN`, `godot` on `PATH`, or `/Applications/Godot.app`. | Install Godot 4 (latest stable) or set `GODOT_BIN` to its executable. |
 | `import_godot.project_missing` | No `project.godot` in the export root or any folder above it. | Run `/onboard-consumer` to create `game/project.godot`, or pass an export root inside the Godot project (`game/assets`). |
 | `import_godot.import_failed` | `godot --headless --path game --import` exited non-zero or printed an `ERROR:` line. The first such line is in the message. | Fix the file the error names (usually a malformed `.glb` or `.import`), then rerun `import_godot`. |
-| `import_godot.mismatch` | A probed variant's mesh names, triangle counts, material slots, or bounds (within 1 mm) differ from its `nmg-asset.json`, or a terrain chunk is missing. The message names the mesh and the field. | Rerun finalize with `force` so the variant is re-exported and re-imported. If it persists, check the export settings in section 7. |
+| `import_godot.mismatch` | A probed variant's mesh names, triangle counts, material slots, bounds (within 1 mm), or material texture resource paths differ from its `nmg-asset.json` / sibling `T_*.png` files, or a terrain chunk is missing. The message names the mesh and the field (or material and texture). | Rerun finalize with `force` so the variant is re-exported and re-imported. If it persists, check the export settings in section 7. |
+| `import_godot.texture_missing` | A variant folder lacks a `T_*.png` file referenced by its `<Name>.glb`. Nothing was written, removed, or imported. | Rerun the export step so each variant folder holds every `T_*.png` referenced by `<Name>.glb`. |
 | `import_godot.collision_mismatch` | A probed variant is missing a collision shape, has an extra or unexpected shape, or has the wrong body/shape type for its asset class. The message names the variant, the mesh, the expected shape type, and what was imported. | Rerun `import_godot` with `force` so the `.glb.import` settings are rewritten and Godot regenerates collision. |
 | `import_godot.terrain_height_mismatch` | A terrain scene's collision or chunk height range differs from the sidecar by more than 5 cm. | Re-export the terrain with `force`. If it persists, check the heightmap encoding and the spacing in `nmg-variants.json`. |
 | `import_anims.clip_mismatch` | An imported clip is absent from its `AnimationLibrary`, its frame count differs from the sidecar, or its `loop_mode` differs from the sidecar's `loop` value. The message names the clip, the expected value, and the measured value. | Re-export the clip, then rerun `import_anims` with `force`. |

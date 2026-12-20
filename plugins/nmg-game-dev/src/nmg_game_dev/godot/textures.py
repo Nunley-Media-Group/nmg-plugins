@@ -19,18 +19,36 @@ import json
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
+from urllib.parse import unquote
 
 from nmg_game_dev.design.paths import project_root as resolve_project_root
 from nmg_game_dev.pipeline.errors import PipelineError
 
 from . import binary as godot_binary
-from .project import PROJECT_FILE, ConfigKey, find_project, has_importer, set_keys
+from .project import (
+    PROJECT_FILE,
+    ConfigKey,
+    find_project,
+    has_importer,
+    read_glb_json,
+    res_path,
+    set_keys,
+)
 from .runner import GodotRunner, SubprocessGodotRunner, import_project
 
 TEXTURE_SETTINGS_VERSION: Final = "1"
+EXTERNAL_TEXTURES_VERSION: Final = "1"
 TEXTURE_IMPORTER: Final = '"texture"'
 VARIANTS: Final = ("Desktop", "Mobile")
 VARIANTS_SIDECAR: Final = "nmg-variants.json"
+_STAGE: Final = "import_godot"
+_TEXTURE_MISSING_REMEDIATION: Final = (
+    "Rerun the export step so each variant folder holds every T_*.png referenced by <Name>.glb."
+)
+_MISMATCH_REMEDIATION: Final = (
+    "Re-export the asset so <Name>.glb references the T_*.png files beside it, then rerun "
+    "import_godot."
+)
 
 VRAM_FORMAT_KEYS: Final[dict[ConfigKey, str]] = {
     ("rendering", "textures/vram_compression/import_s3tc_bptc"): "true",
@@ -293,17 +311,233 @@ def _is_terrain_folder(folder: Path) -> bool:
     return bool(data.get("terrain")) or data.get("class") == "terrain"
 
 
+def expected_glb_textures(glb: Path) -> dict[str, dict[str, str]]:
+    """Return ``{material_name: {slot: filename}}`` referenced by ``glb``'s materials.
+
+    Maps glTF PBR texture references to Godot ``BaseMaterial3D`` slot names (``albedo``,
+    ``normal``, ``roughness``, ``metallic``, ``ao``). Non-glTF stubs return ``{}``.
+    """
+    doc = read_glb_json(glb)
+    if doc is None:
+        return {}
+    images = doc.get("images")
+    textures = doc.get("textures")
+    materials = doc.get("materials")
+    if not isinstance(images, list) or not isinstance(textures, list):
+        return {}
+    if not isinstance(materials, list):
+        return {}
+
+    def _image_file(tex_ref: object) -> str | None:
+        if not isinstance(tex_ref, dict):
+            return None
+        tex_idx = tex_ref.get("index")
+        if not isinstance(tex_idx, int) or not (0 <= tex_idx < len(textures)):
+            return None
+        tex_obj = textures[tex_idx]
+        if not isinstance(tex_obj, dict):
+            return None
+        img_idx = tex_obj.get("source")
+        if not isinstance(img_idx, int) or not (0 <= img_idx < len(images)):
+            return None
+        img_obj = images[img_idx]
+        if not isinstance(img_obj, dict):
+            return None
+        uri = img_obj.get("uri")
+        if isinstance(uri, str) and uri and not uri.startswith("data:"):
+            return Path(unquote(uri)).name
+        raw_name = img_obj.get("name")
+        if isinstance(raw_name, str) and raw_name:
+            return raw_name if raw_name.lower().endswith(".png") else f"{raw_name}.png"
+        return None
+
+    result: dict[str, dict[str, str]] = {}
+    for material in materials:
+        if not isinstance(material, dict):
+            continue
+        mat_name = material.get("name")
+        if not isinstance(mat_name, str) or not mat_name:
+            continue
+        slots: dict[str, str] = {}
+        pbr = material.get("pbrMetallicRoughness")
+        if isinstance(pbr, dict):
+            bc = _image_file(pbr.get("baseColorTexture"))
+            if bc is not None:
+                slots["albedo"] = bc
+            mr = _image_file(pbr.get("metallicRoughnessTexture"))
+            if mr is not None:
+                slots["roughness"] = mr
+                slots["metallic"] = mr
+        nrm = _image_file(material.get("normalTexture"))
+        if nrm is not None:
+            slots["normal"] = nrm
+        occ = _image_file(material.get("occlusionTexture"))
+        if occ is not None:
+            slots["ao"] = occ
+        if slots:
+            result[mat_name] = slots
+    return result
+
+
+def check_expected_textures(variant: str, folder: Path, glb: Path) -> dict[str, dict[str, str]]:
+    """Verify every ``T_*.png`` referenced by ``glb`` exists in ``folder`` before import (#332).
+
+    Raises ``import_godot.texture_missing`` naming ``variant`` and the missing file.
+    """
+    expected = expected_glb_textures(glb)
+    checked: set[str] = set()
+    for slots in expected.values():
+        for filename in sorted(slots.values()):
+            if filename in checked:
+                continue
+            checked.add(filename)
+            if not (folder / filename).is_file():
+                raise PipelineError(
+                    code="import_godot.texture_missing",
+                    message=f"{variant} is missing texture {filename} required by {glb.name} "
+                    f"in {folder}.",
+                    remediation=_TEXTURE_MISSING_REMEDIATION,
+                    stage=_STAGE,
+                )
+    return expected
+
+
+def find_extracted_copies(folder: Path, glb_name: str) -> list[Path]:
+    """Return legacy extracted image copies and their ``.import`` files tied to ``glb_name``.
+
+    Only matches files named ``<glb_stem>_<logical_stem>.<img_ext>`` (or its ``.import``) where
+    ``<logical_stem>`` starts with ``T_`` and is either referenced by ``glb_name``, present as a
+    sibling ``<logical_stem>.png``, or prefixed ``T_<glb_stem>_``. Never touches ``T_*`` contract
+    textures, material-variant textures, ``.tres``, sidecars, or unrelated images (#332 AC6).
+    """
+    if not folder.is_dir():
+        return []
+    glb_stem = Path(glb_name).stem
+    prefix = f"{glb_stem}_"
+    glb_stems = {
+        Path(filename).stem
+        for slots in expected_glb_textures(folder / glb_name).values()
+        for filename in slots.values()
+    }
+    sibling_t_stems = {p.stem for p in folder.iterdir() if p.is_file() and p.stem.startswith("T_")}
+    known_stems = glb_stems | sibling_t_stems
+    asset_prefix = f"T_{glb_stem}_"
+
+    def _is_extracted_image_name(image_name: str) -> bool:
+        image_path = Path(image_name)
+        if image_path.suffix.lower() not in _IMAGE_SUFFIXES:
+            return False
+        stem = image_path.stem
+        if stem.startswith("T_") or not stem.startswith(prefix):
+            return False
+        logical = stem[len(prefix) :]
+        if not logical.startswith("T_"):
+            return False
+        return logical in known_stems or logical.startswith(asset_prefix)
+
+    found: list[Path] = []
+    for entry in sorted(folder.iterdir()):
+        if not entry.is_file():
+            continue
+        if _is_extracted_image_name(entry.name):
+            found.append(entry)
+        elif entry.name.endswith(".import") and _is_extracted_image_name(
+            entry.name[: -len(".import")]
+        ):
+            found.append(entry)
+    return found
+
+
+def remove_extracted_copies(project: Path, folder: Path, glb_name: str) -> list[str]:
+    """Delete legacy extracted copies for ``glb_name`` and return project-relative paths."""
+    removed: list[str] = []
+    project_root = project.resolve()
+    for path in find_extracted_copies(folder, glb_name):
+        rel = path.resolve().relative_to(project_root).as_posix()
+        path.unlink(missing_ok=True)
+        removed.append(rel)
+    return sorted(set(removed))
+
+
+def verify_mesh_textures(
+    variant: str,
+    folder: Path,
+    expected_by_mat: Mapping[str, Mapping[str, str]],
+    measured_materials: Mapping[str, Sequence[Mapping[str, Any]]],
+    project: Path,
+) -> dict[str, list[dict[str, Any]]]:
+    """Verify every probed material texture points to the sibling ``T_*.png`` in ``folder``.
+
+    Raises ``import_godot.mismatch`` naming the variant, mesh, material, and texture whenever a
+    texture is embedded (empty ``resource_path``), missing, or points at a different file.
+    """
+    folder_res = res_path(project, folder)
+    verified: dict[str, list[dict[str, Any]]] = {}
+    for mesh_name in sorted(measured_materials):
+        slots_list = [dict(entry) for entry in measured_materials[mesh_name]]
+        for mat_entry in slots_list:
+            mat_name = str(mat_entry.get("name", ""))
+            raw_tex = mat_entry.get("textures")
+            textures = dict(raw_tex) if isinstance(raw_tex, dict) else {}
+            expected_slots = expected_by_mat.get(mat_name, {})
+            for slot, filename in sorted(expected_slots.items()):
+                want = f"{folder_res}/{filename}"
+                got = textures.get(slot)
+                if (
+                    got != want
+                    and slot in ("roughness", "metallic")
+                    and textures.get("orm") == want
+                ):
+                    continue
+                if got != want:
+                    actual_label = got if isinstance(got, str) and got else "<embedded/missing>"
+                    raise PipelineError(
+                        code="import_godot.mismatch",
+                        message=f"{variant} mesh {mesh_name} material {mat_name} texture {slot}: "
+                        f"expected {want}, imported {actual_label}.",
+                        remediation=_MISMATCH_REMEDIATION,
+                        stage=_STAGE,
+                    )
+            for slot, raw_path in sorted(textures.items()):
+                tex_path = str(raw_path) if raw_path is not None else ""
+                if not tex_path:
+                    raise PipelineError(
+                        code="import_godot.mismatch",
+                        message=f"{variant} mesh {mesh_name} material {mat_name} texture {slot}: "
+                        f"expected {folder_res}/T_*.png, imported <embedded>.",
+                        remediation=_MISMATCH_REMEDIATION,
+                        stage=_STAGE,
+                    )
+                parent, sep, name = tex_path.rpartition("/")
+                if not sep or parent != folder_res or not name.startswith("T_"):
+                    raise PipelineError(
+                        code="import_godot.mismatch",
+                        message=f"{variant} mesh {mesh_name} material {mat_name} texture {slot}: "
+                        f"expected {folder_res}/T_*.png, imported {tex_path}.",
+                        remediation=_MISMATCH_REMEDIATION,
+                        stage=_STAGE,
+                    )
+        verified[mesh_name] = slots_list
+    return verified
+
+
 __all__ = [
     "COLOR_ORM_PARAMS",
+    "EXTERNAL_TEXTURES_VERSION",
     "LOSSLESS_PARAMS",
     "NORMAL_PARAMS",
     "TEXTURE_IMPORTER",
     "TEXTURE_SETTINGS_VERSION",
     "VRAM_FORMAT_KEYS",
     "apply_variant_textures",
+    "check_expected_textures",
     "classify_texture",
     "ensure_vram_format_keys",
+    "expected_glb_textures",
+    "find_extracted_copies",
     "import_settings_path",
     "refresh_texture_imports",
+    "remove_extracted_copies",
+    "verify_mesh_textures",
     "write_texture_import",
 ]
