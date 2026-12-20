@@ -46,13 +46,17 @@ Scaffold prints one line per item:
 created <type> <asset_name>: <file path>
 unchanged <type> <asset_name>: <file path>
 skipped <type> <asset_name>: <source>
+error design.mission_runtime_missing <asset_name>: <runtime_scene>
 error design.scaffold_failed <asset_name>: <error>
 error design.unknown_entry <name>: <message>
 error design.unknown_reference <asset_name>: <message>
 ```
 
-`created` and `unchanged` both set the item to `scaffolded`. `skipped` is printed for an `orphaned`
-entry, which keeps its status. A failed item keeps its status.
+`created` sets the item to `scaffolded`; `unchanged` sets a region or system to `scaffolded`, and
+sets a mission to `implemented` when its `.tres` sets an existing `runtime_scene` or a non-null
+`runtime` resource (or back to `scaffolded` when neither is set). `skipped` is printed for an
+`orphaned` entry, which keeps its status. A failed item keeps its status (a mission with a broken
+`runtime_scene` is never marked `implemented`).
 
 Sync prints an error line per problem and writes nothing when there is any:
 
@@ -67,20 +71,22 @@ error <code> <source>: <field> — <message>
 | `sync` | 0 | Backlog written. |
 | `sync` | 1 | A file has an error, or `docs/design/` is missing. The backlog is unchanged. |
 | `scaffold` | 0 | Every item was created, unchanged, or skipped. |
-| `scaffold` | 1 | An unknown or asset entry name (`design.unknown_entry`, nothing written); at least one `design.scaffold_failed` or `design.unknown_reference`, and the other items still ran; or `design.godot_project_missing`. |
+| `scaffold` | 1 | An unknown or asset entry name (`design.unknown_entry`, nothing written); at least one `design.scaffold_failed`, `design.unknown_reference`, or `design.mission_runtime_missing`, and the other items still ran; or `design.godot_project_missing`. |
 
 ## Scaffolded files
 
 | Type | File | Contents |
 |------|------|----------|
 | `region` | `game/levels/<Name>/<Name>.tscn` | `Marker3D` `PlayerSpawn`, `DirectionalLight3D`, `WorldEnvironment`, and a 200 m ground plane, or an `NmgVariantScene` that loads the platform's variant of the finalized terrain scene the region's `terrain` names |
-| `mission` | `game/missions/<Name>.tres` | An `NmgMissionDefinition` resource with `mission_name`, `act`, `region`, `depends_on`, and `design_doc_path` |
+| `mission` | `game/missions/<Name>.tres` | An `NmgMissionDefinition` resource with `mission_name`, `act`, `region`, `depends_on`, `design_doc_path`, and optional runtime fields `runtime_scene`, `runtime`, and `rewards` (empty on new scaffolds) |
 | `system` | `game/systems/<Name>/<snake_name>.gd` | A component script, `class_name <Name>Component` / `extends Node` |
 | `system` named `Audio` (no `template`), or `system` with `template: audio` | `game/systems/<Name>/<snake_name>.gd` | An Audio component script, `class_name <Name>Component` / `extends NmgAudio`, that loads the name table below in `_init` (#237, #313) |
 | `system` named `Audio` (no `template`), or `system` with `template: audio` | `game/systems/<Name>/audio_table.tres` | The `NmgAudioTable` name table: each imported sound under `game/assets/Audio/` by its file stem, and each region's `music` theme. `import_audio`, `python -m nmg_game_dev.audio refresh`, and `/convert-to-godot` (after importing audio and scaffolding) keep it current |
 
 `NmgMissionDefinition` is a `Resource` class from the `addons/nmg_game_dev` add-on that
-`/onboard-consumer` installs. Its fields are filled from the entry.
+`/onboard-consumer` installs. Its design fields are filled from the entry; games attach runtime data
+either via `runtime` (a game-owned `Resource`) or by subclassing `NmgMissionDefinition`, and
+`runtime_scene` points to the scene that plays the mission.
 
 `NmgAudio` and `NmgAudioTable` are add-on classes too. A region's optional `music` field names the
 sound the Audio component plays as that region's theme. See
@@ -100,6 +106,7 @@ sound the Audio component plays as that region's theme. See
 | `design.invalid_name` | `name` yields no valid asset name. | Use words that form a PascalCase name starting with a letter, then rerun sync. |
 | `design.unknown_entry` | A name passed to `scaffold` matches no backlog entry or matches an asset entry (exit 1, nothing written). | Fix the name (use the exact entry name or asset name of a region, mission, or system), then rerun scaffold. |
 | `design.unknown_reference` | `depends_on` or `region` names no entry. | Fix the name, or add the design file, then rerun sync. |
+| `design.mission_runtime_missing` | A mission `.tres` sets `runtime_scene` to a path with no file under `game/`. | Fix `runtime_scene` or create the scene file, then rerun scaffold. |
 | `design.scaffold_failed` | Writing one item's file failed. | Fix the error on the line, then rerun scaffold. Items already created report `unchanged`. |
 | `design.godot_project_missing` | `game/project.godot` does not exist (exit 1). | Run `/onboard-consumer`, then rerun scaffold. |
 | `design.backlog_update_failed` | Warning from finalize, not from sync or scaffold. | See `docs/mcp/finalize.md`. |

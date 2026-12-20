@@ -23,6 +23,8 @@ ASSET_CLASSES: Final = (
 )
 AUDIO_TEMPLATE: Final = "audio"
 """The only ``template`` a system entry may name: the Audio component (#237)."""
+ENTRY_STATUSES: Final = ("planned", "finalized", "scaffolded", "implemented", "orphaned")
+"""Valid backlog entry statuses (#112, #321)."""
 PASCAL_CASE: Final = re.compile(r"^[A-Z][A-Za-z0-9]*$")
 _WORD: Final = re.compile(r"[A-Za-z0-9]+")
 
@@ -50,7 +52,7 @@ class Entry:
         asset_name: The PascalCase name; unique across the backlog.
         source: The design file, relative to the project root, with forward slashes.
         fields: Every frontmatter key except ``type`` and ``name``.
-        status: ``planned``, ``finalized``, ``scaffolded``, or ``orphaned``.
+        status: ``planned``, ``finalized``, ``scaffolded``, ``implemented``, or ``orphaned``.
     """
 
     type: str
