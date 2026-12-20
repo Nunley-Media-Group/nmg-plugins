@@ -5,12 +5,21 @@ extends Node
 ##
 ## The scaffolded <Name>Component extends this and loads its table in _init. Gameplay calls
 ## sfx("DoorCreak", position), ui("Click"), music("ForestTheme"), and stinger("Fanfare"). A
-## name the table does not hold plays nothing and pushes one warning. Volumes are linear 0 to 1
-## and persist in settings_path, so the player's choice survives a restart.
+## name the table does not hold plays nothing and pushes one warning.
+##
+## Audio buses (#323): Master, Music, and SFX are the public bus contract. _ready ensures Music and
+## SFX exist and send to Master without altering existing buses, their order, sends, volumes, mute
+## states, or effects. Music players route to Music; pooled, positional, UI, and stinger players
+## route to SFX. Volumes are linear 0 to 1, drive the Master, Music, and SFX buses directly (no
+## per-player volume multiplication), and persist in settings_path. If a target bus is missing when
+## a sound plays or volumes are applied, the player falls back to Master with one warning per bus.
 
 const MIN_DB: float = -80.0
 const VOLUMES_SECTION: String = "volumes"
 const MUSIC_PLAYERS: int = 2
+const MASTER_BUS: StringName = &"Master"
+const MUSIC_BUS: StringName = &"Music"
+const SFX_BUS: StringName = &"SFX"
 
 ## Sound names to res:// paths, and region scene names to their theme.
 @export var table: NmgAudioTable
@@ -36,11 +45,26 @@ var _sfx_pool: Array[AudioStreamPlayer] = []
 var _fades: Dictionary = {}
 var _ducked: bool = false
 var _warned: Dictionary = {}
+var _warned_buses: Dictionary = {}
+
+
+## Ensure the Music and SFX buses exist and send to Master. Existing buses, their order, sends,
+## volumes, mute states, and effects are left unchanged.
+static func ensure_buses() -> void:
+	for bus_name: StringName in [MUSIC_BUS, SFX_BUS]:
+		if AudioServer.get_bus_index(bus_name) >= 0:
+			continue
+		var index: int = AudioServer.bus_count
+		AudioServer.add_bus(index)
+		AudioServer.set_bus_name(index, bus_name)
+		AudioServer.set_bus_send(index, MASTER_BUS)
 
 
 func _ready() -> void:
+	ensure_buses()
 	_ensure_players()
-	_load_volumes()
+	if _load_volumes():
+		_apply_bus_volumes()
 	call_deferred("region_music")
 
 
@@ -51,11 +75,12 @@ func sfx(sound_name: StringName, position: Vector3 = Vector3.ZERO) -> void:
 	if stream == null:
 		return
 	if position == Vector3.ZERO:
-		_play_pooled(stream, master_volume * sfx_volume, _jitter())
+		_play_pooled(stream, _jitter())
 		return
 	var player: AudioStreamPlayer3D = AudioStreamPlayer3D.new()
 	player.stream = stream
-	player.volume_db = _db(master_volume * sfx_volume)
+	player.bus = _resolve_bus(SFX_BUS)
+	player.volume_db = 0.0
 	player.pitch_scale = _jitter()
 	add_child(player)
 	if player.is_inside_tree():
@@ -70,7 +95,7 @@ func sfx(sound_name: StringName, position: Vector3 = Vector3.ZERO) -> void:
 func ui(sound_name: StringName) -> void:
 	var stream: AudioStream = _stream_for(sound_name)
 	if stream != null:
-		_play_pooled(stream, master_volume * sfx_volume, 1.0)
+		_play_pooled(stream, 1.0)
 
 
 ## Play the named track, crossfading from the track playing now. A repeat of the current track
@@ -87,6 +112,7 @@ func music(sound_name: StringName) -> void:
 	var incoming: AudioStreamPlayer = _music_players[_music_slot]
 	_music_name = sound_name
 	incoming.stream = stream
+	incoming.bus = _resolve_bus(MUSIC_BUS)
 	incoming.volume_db = MIN_DB
 	incoming.play()
 	_fade(incoming, _music_target_db(), crossfade_seconds, false)
@@ -102,7 +128,8 @@ func stinger(sound_name: StringName) -> void:
 		return
 	_ensure_players()
 	_stinger_player.stream = stream
-	_stinger_player.volume_db = _db(master_volume * sfx_volume)
+	_stinger_player.bus = _resolve_bus(SFX_BUS)
+	_stinger_player.volume_db = 0.0
 	_stinger_player.pitch_scale = 1.0
 	_stinger_player.play()
 	_ducked = true
@@ -121,36 +148,61 @@ func region_music() -> void:
 		music(StringName(String(table.themes[scene_name])))
 
 
-## Set the master, music, and sfx volumes (linear 0 to 1), apply them to the audio playing now (the
-## music, the stinger, and every sfx and UI sound, positional ones included), and save them to
-## settings_path.
+## Set the master, music, and sfx volumes (linear 0 to 1) on the Master, Music, and SFX buses, so
+## all audio playing now changes level at once, and save them to settings_path.
 func set_volumes(master_level: float, music_level: float, sfx_level: float) -> void:
 	master_volume = clampf(master_level, 0.0, 1.0)
 	music_volume = clampf(music_level, 0.0, 1.0)
 	sfx_volume = clampf(sfx_level, 0.0, 1.0)
-	_ensure_players()
-	var sfx_db: float = _db(master_volume * sfx_volume)
-	_stinger_player.volume_db = sfx_db
-	for player: AudioStreamPlayer in _sfx_pool:
-		player.volume_db = sfx_db
-	for child: Node in get_children():
-		if child is AudioStreamPlayer3D:
-			(child as AudioStreamPlayer3D).volume_db = sfx_db
-	_refresh_music_volume(0.0)
+	_apply_bus_volumes()
 	_save_volumes()
 
 
 func _ensure_players() -> void:
 	if not _music_players.is_empty():
 		return
+	var music_bus: StringName = _bus_if_present(MUSIC_BUS)
 	for _index: int in range(MUSIC_PLAYERS):
 		var player: AudioStreamPlayer = AudioStreamPlayer.new()
+		player.bus = music_bus
 		add_child(player)
 		player.finished.connect(_on_music_finished.bind(player))
 		_music_players.append(player)
 	_stinger_player = AudioStreamPlayer.new()
+	_stinger_player.bus = _bus_if_present(SFX_BUS)
 	add_child(_stinger_player)
 	_stinger_player.finished.connect(_on_stinger_finished)
+
+
+func _bus_if_present(bus_name: StringName) -> StringName:
+	return bus_name if AudioServer.get_bus_index(bus_name) >= 0 else MASTER_BUS
+
+
+func _resolve_bus(bus_name: StringName) -> StringName:
+	if AudioServer.get_bus_index(bus_name) >= 0:
+		return bus_name
+	_warn_missing_bus(bus_name)
+	return MASTER_BUS
+
+
+func _warn_missing_bus(bus_name: StringName) -> void:
+	if not _warned_buses.has(bus_name):
+		_warned_buses[bus_name] = true
+		push_warning("NmgAudio: bus %s not found; falling back to %s" % [bus_name, MASTER_BUS])
+
+
+func _apply_bus_volumes() -> void:
+	_set_bus_volume(MASTER_BUS, master_volume)
+	_set_bus_volume(MUSIC_BUS, music_volume)
+	_set_bus_volume(SFX_BUS, sfx_volume)
+
+
+func _set_bus_volume(bus_name: StringName, linear: float) -> void:
+	var index: int = AudioServer.get_bus_index(bus_name)
+	if index < 0:
+		_warn_missing_bus(bus_name)
+		return
+	AudioServer.set_bus_volume_db(index, _db(linear))
 
 
 ## Return the stream for a sound name, or null after one warning per name when it cannot play.
@@ -175,10 +227,11 @@ func _path_for(sound_name: StringName) -> String:
 	return String(table.sounds.get(String(sound_name), ""))
 
 
-func _play_pooled(stream: AudioStream, linear: float, pitch: float) -> void:
+func _play_pooled(stream: AudioStream, pitch: float) -> void:
 	var player: AudioStreamPlayer = _idle_player()
 	player.stream = stream
-	player.volume_db = _db(linear)
+	player.bus = _resolve_bus(SFX_BUS)
+	player.volume_db = 0.0
 	player.pitch_scale = pitch
 	player.play()
 
@@ -198,8 +251,7 @@ func _jitter() -> float:
 
 
 func _music_target_db() -> float:
-	var target: float = _db(master_volume * music_volume)
-	return target + duck_db if _ducked else target
+	return duck_db if _ducked else 0.0
 
 
 func _refresh_music_volume(seconds: float) -> void:
@@ -248,13 +300,16 @@ func _db(linear: float) -> float:
 	return maxf(linear_to_db(linear), MIN_DB)
 
 
-func _load_volumes() -> void:
+func _load_volumes() -> bool:
 	var config: ConfigFile = ConfigFile.new()
 	if config.load(settings_path) != OK:
-		return
+		return false
+	if not config.has_section(VOLUMES_SECTION):
+		return false
 	master_volume = _saved_volume(config, "master", master_volume)
 	music_volume = _saved_volume(config, "music", music_volume)
 	sfx_volume = _saved_volume(config, "sfx", sfx_volume)
+	return true
 
 
 func _saved_volume(config: ConfigFile, key: String, fallback: float) -> float:

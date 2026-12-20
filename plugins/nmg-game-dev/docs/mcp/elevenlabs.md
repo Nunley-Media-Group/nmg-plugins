@@ -74,7 +74,14 @@ The component has six methods:
 | `music(name)` | A music track. It crossfades from the track playing over `crossfade_seconds` and replays the track when it finishes. A repeat of the playing track does nothing. |
 | `stinger(name)` | A one-shot over the music, at its own pitch (no `pitch_jitter`). The music drops by `duck_db` while the stinger plays and returns when it finishes. |
 | `region_music()` | Plays the `music` theme of the current scene's region, when the table names one. It runs when the component is ready. |
-| `set_volumes(master, music, sfx)` | Sets the three linear volumes from 0 to 1 and saves them to `settings_path`, so `_ready` restores them. |
+| `set_volumes(master, music, sfx)` | Sets the three linear volumes from 0 to 1 on the `Master`, `Music`, and `SFX` buses and saves them to `settings_path`, so `_ready` restores them. |
+
+When ready, `NmgAudio` ensures the `Music` and `SFX` buses exist and send to `Master` without
+changing any existing bus, its order, send, volume, mute state, or effects. Music plays on `Music`;
+pooled SFX, positional SFX, UI sounds, and stingers play on `SFX`. Game code can route its own
+players to `Master`, `Music`, or `SFX`, mute a bus, or attach bus effects directly through
+`AudioServer`. If `Music` or `SFX` is missing when a sound plays, `NmgAudio` falls back to `Master`
+with one warning per missing bus.
 
 The exports are `table`, `crossfade_seconds` (default 1.0), `duck_db` (-12.0), `pitch_jitter`
 (0.05), and `settings_path` (default `user://nmg_audio.cfg`). A name the table does not hold plays
@@ -301,7 +308,8 @@ Argument errors exit 2.
 - nmg-game-dev imports saved audio. It does not generate audio, and it does not handle ElevenLabs
   keys or call the ElevenLabs API. It finishes only the game copy (trim, cut, loop crossfade, and
   loudness), and the stored WAV under `SourceArt/Audio/` stays as you saved it.
-- Each import makes one audio stream resource. Audio buses, players, and effects are not created.
+- Each import makes one audio stream resource; `import_audio` does not create buses, players, or
+  effects. `NmgAudio` ensures the `Music` and `SFX` buses at runtime.
 - Importing a different file over an imported sound is not supported. Re-importing the same file,
   or running `refinish`, replaces the game copy in place.
 - The `miniaudio` decoder is a floor dependency (`miniaudio>=1.59`) and tracks its latest release.
