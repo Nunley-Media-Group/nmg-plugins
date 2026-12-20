@@ -227,7 +227,17 @@ def execute(
             key = cache.key(step, input_hash, current_settings[step])
         keys[step] = key
 
-        entry = None if force else cache.get(key, job_dir=job_dir)
+        # export and import_godot write stateful files into the shared export folder (sidecar,
+        # variant textures, .tres materials) that are not overwritten when restoring an older cache
+        # hit. If the asset's recorded alias last ran a different key (for example after deleting
+        # or reverting a material-variants declaration), re-run them instead (#333 AC4).
+        stale_exported_state = (
+            step in ("export", "import_godot")
+            and alias is not None
+            and step in alias.get("steps", {})
+            and alias["steps"][step] != key
+        )
+        entry = None if (force or stale_exported_state) else cache.get(key, job_dir=job_dir)
         if entry is not None:
             _restore_missing(run, key, step, entry)
             outputs = dict(entry.outputs)

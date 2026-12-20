@@ -416,9 +416,10 @@ Each step has a content-addressed cache key:
 - `settings_hash` covers the asset class, the canonical effective Desktop and Mobile budgets for that
   class (so reformatting `nmg-budgets.json` or editing another class keeps existing cache entries
   valid), the device and the bake version (bake only), the export root (export and import only), the
-  category, and the step version. `validate` and `export` also cover the material-variants
-  declaration and the bytes of each base-colour texture it names, so editing a variant reruns those
-  two steps and leaves `bake` and `variants` cached.
+  category, and the step version. `validate`, `export`, and `import_godot` also cover the
+  material-variants declaration and the bytes of each base-colour texture it names, so adding,
+  changing, or removing a variant reruns `validate`, `export`, `reimport`, and `import_godot` while
+  leaving `bake` and `variants` cached.
 
 An alias index under `runs/` maps the asset hash to each step's key. A rerun with no change finds
 every step in the cache, reports `cache_hit: true` for each, and skips `import_godot`. Load-back is
@@ -429,7 +430,9 @@ A change to any mesh, material, or image misses the cache from the first affecte
 before it still hit. `--force` (or `force` on the tools) ignores the cache and reruns every step.
 
 The wait options are not part of any cache key, so changing them reuses every cached step. The
-`import_godot` key covers the collection, the category, the asset class, the collision version, and the export root. The step version is part
+`import_godot` key covers the collection, the category, the asset class, the collision version, the
+export root, and the material-variants declaration (plus the bytes of each base-colour texture it
+names). The step version is part
 of every key, so no cache entry written before Godot became the engine can satisfy `import_godot`. Each batch item is cached under its own asset hash, exactly as a
 single collection is.
 
