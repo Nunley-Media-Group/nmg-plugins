@@ -50,7 +50,7 @@ from nmg_game_dev.pipeline.errors import PipelineError
 from nmg_game_dev.pipeline.reduce import parts_from_json
 from nmg_game_dev.pipeline.steps import STEP_ORDER
 
-from .mcp_tools import list_material_variants
+from .mcp_tools import list_material_variants, refresh_texture_imports
 from .service import (
     FinalizeService,
     MissingArgumentError,
@@ -66,6 +66,7 @@ from .service import (
 STEP_COMMANDS: Final = ("all", *STEP_ORDER)
 LIST_VARIANTS_COMMAND: Final = "material-variants"
 CHECK_COMMAND: Final = "check"
+REFRESH_TEXTURES_COMMAND: Final = "refresh_texture_imports"
 EXIT_OK: Final = 0
 EXIT_FAILED: Final = 1
 EXIT_PREREQUISITE: Final = 2
@@ -105,6 +106,22 @@ def build_parser() -> argparse.ArgumentParser:
         "--export-root", help="The finalize export root. Defaults to <project>/game/assets."
     )
     check.add_argument("--json", action="store_true", help="Print the check as JSON on stdout.")
+    refresh_tex = commands.add_parser(
+        REFRESH_TEXTURES_COMMAND,
+        help="Apply VRAM-compressed texture import settings to finalized assets without Blender.",
+    )
+    refresh_tex.add_argument("--project", help="Consumer project root holding game/.")
+    refresh_tex.add_argument(
+        "--export-root", help="The finalize export root. Defaults to <project>/game/assets."
+    )
+    refresh_tex.add_argument(
+        "--asset",
+        action="append",
+        default=[],
+        metavar="CATEGORY/COLLECTION",
+        help="Restrict refresh to this finalized asset. Repeat to select multiple assets.",
+    )
+    refresh_tex.add_argument("--json", action="store_true", help="Print the result as JSON.")
     run_job = commands.add_parser(
         "run-job", help="Internal: run a job directory in the background."
     )
@@ -248,6 +265,8 @@ def main(
         return _list_variants(args, out, err)
     if args.command == CHECK_COMMAND:
         return _check(args, out, err)
+    if args.command == REFRESH_TEXTURES_COMMAND:
+        return _refresh_textures(args, out, err)
 
     if args.wait_limit is not None and not args.wait:
         parser.error("--wait-limit needs --wait")
@@ -481,6 +500,42 @@ def _check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     else:
         out.write(f"{name}: not up to date ({check.reason})\n")
     return EXIT_OK if check.up_to_date else EXIT_FAILED
+
+
+def _refresh_textures(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    assets: list[dict[str, str]] | None = None
+    if args.asset:
+        assets = []
+        for item in args.asset:
+            category, sep, collection = str(item).partition("/")
+            if not sep or not category or not collection or "/" in collection:
+                error = {
+                    "code": "finalize.invalid_request",
+                    "message": f"--asset must be CATEGORY/COLLECTION (got {item!r}).",
+                    "remediation": "Pass each asset as Category/Collection, e.g. Props/Crate.",
+                    "stage": "import_godot",
+                }
+                return _report_error(error, args.json, out, err)
+            assets.append({"category": category, "collection": collection})
+    result = refresh_texture_imports(
+        project=args.project,
+        assets=assets,
+        export_root=args.export_root,
+    )
+    if isinstance(result.get("error"), dict):
+        return _report_error(result["error"], args.json, out, err)
+    if args.json:
+        out.write(json.dumps(result, indent=2, sort_keys=True) + "\n")
+        return EXIT_OK
+    changed = result["changed_textures"]
+    if not changed and not result["project_updated"]:
+        out.write("Texture imports are up to date.\n")
+        return EXIT_OK
+    if result["project_updated"]:
+        out.write("Updated project.godot VRAM texture compression keys.\n")
+    for path in changed:
+        out.write(f"Updated {path}\n")
+    return EXIT_OK
 
 
 def _list_variants(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:

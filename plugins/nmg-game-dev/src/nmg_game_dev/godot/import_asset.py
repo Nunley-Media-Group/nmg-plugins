@@ -33,6 +33,7 @@ from .collision import (
 from .material_variants import plan_variant_materials, sidecar_entries, write_planned
 from .project import res_path
 from .runner import GodotRunner, import_project, run_probe
+from .textures import apply_variant_textures, ensure_vram_format_keys
 
 VARIANTS: Final = ("Desktop", "Mobile")
 ASSET_SIDECAR: Final = "nmg-asset.json"
@@ -91,12 +92,22 @@ def import_variants(
         ]
         for variant in VARIANTS
     }
+    ensure_vram_format_keys(project)
     for variant in VARIANTS:
         glb = variant_dirs[variant] / f"{name}.glb"
         fallback_names = [str(mesh["name"]) for mesh in expected[variant]]
         write_collision_settings(glb, glb_mesh_paths(glb, fallback_names), rule)
+        apply_variant_textures(variant_dirs[variant], is_terrain=False)
 
     import_project(runner, project, timeout=timeout)
+
+    # Embedded .glb image copies exist only after the first import; compress them if any appeared.
+    extracted_changed = False
+    for variant in VARIANTS:
+        if apply_variant_textures(variant_dirs[variant], is_terrain=False):
+            extracted_changed = True
+    if extracted_changed:
+        import_project(runner, project, timeout=timeout)
 
     results: dict[str, dict[str, Any]] = {}
     for variant in VARIANTS:

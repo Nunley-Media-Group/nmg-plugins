@@ -30,6 +30,7 @@ from nmg_game_dev.godot.project import (
     parse_config,
     render_config,
 )
+from nmg_game_dev.godot.textures import VRAM_FORMAT_KEYS
 from nmg_game_dev.onboard.commands import Which
 from nmg_game_dev.onboard.report import REFRESH_REMEDIATION, StepResult
 from nmg_game_dev.pipeline.errors import PipelineError
@@ -46,6 +47,7 @@ COMPATIBILITY: Final = '"gl_compatibility"'
 DRIFT_CHECKED: Final[dict[ConfigKey, str]] = {
     ("rendering", "renderer/rendering_method.mobile"): COMPATIBILITY,
     ("rendering", "renderer/rendering_method.web"): COMPATIBILITY,
+    **VRAM_FORMAT_KEYS,
     ("editor_plugins", "enabled"): f"PackedStringArray({godot_string(PLUGIN_CFG_RES)})",
     ("autoload", "NmgAssets"): godot_string(f"*{AUTOLOAD_RES}"),
     ("autoload", "NmgLaunch"): godot_string(f"*{LAUNCH_AUTOLOAD_RES}"),
@@ -111,6 +113,7 @@ def render_project(project_name: str) -> str:
                 [
                     ("renderer/rendering_method.mobile", COMPATIBILITY),
                     ("renderer/rendering_method.web", COMPATIBILITY),
+                    *((key, value) for (_section, key), value in VRAM_FORMAT_KEYS.items()),
                 ],
             ),
         ]

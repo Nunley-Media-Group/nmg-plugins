@@ -63,6 +63,10 @@ _COLLISION_VERSION: Final = "1"
 # Only the per-clip animation keys carry it, so clips cached before loop flags (#315) re-finalize
 # once without moving _STEP_VERSION or invalidating mesh steps.
 _ANIM_LOOP_VERSION: Final = "1"
+# Mirrors TEXTURE_SETTINGS_VERSION in nmg_game_dev/godot/textures.py. Only the import_godot key
+# carries it, so assets imported before VRAM texture settings (#329) rerun import_godot without
+# moving _STEP_VERSION or invalidating earlier Blender steps.
+_TEXTURE_SETTINGS_VERSION: Final = "1"
 _REPO_ROOT: Final = Path(__file__).resolve().parents[3]
 _BUDGET_TABLE: Final = (
     _REPO_ROOT / "plugins" / "nmg-game-dev-blender-addon" / "utils" / "budgets.py"
@@ -273,6 +277,7 @@ def settings_hash(step: StepName, request: FinalizeRequest, budgets: str) -> str
             "asset_class": request.asset_class,
             "export_root": str(request.export_root),
             "collision_version": _COLLISION_VERSION,
+            "texture_settings_version": _TEXTURE_SETTINGS_VERSION,
         }
         settings["material_variants"] = material_variants_fingerprint(
             request.material_variants_path

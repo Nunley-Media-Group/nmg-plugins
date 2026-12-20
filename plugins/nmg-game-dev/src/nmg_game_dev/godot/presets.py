@@ -54,7 +54,10 @@ def _options(target: str, project_name: str) -> list[tuple[str, str]]:
         ]
     if target == "windows":
         return [("binary_format/embed_pck", "true")]
-    return [("variant/thread_support", "false")]
+    return [
+        ("variant/thread_support", "false"),
+        ("vram_texture_compression/for_mobile", "true"),
+    ]
 
 
 def render_export_presets(project_name: str) -> str:

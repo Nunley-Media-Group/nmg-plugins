@@ -291,6 +291,27 @@ the mesh name/tris/material-slot/bounds comparison. The `import_godot` step resu
 these settings were added rewrites its `.glb.import` and regenerates collision; a matching
 `.glb.import` is left untouched and served from cache.
 
+### Texture import settings
+
+Headless Godot skips the editor's 3D texture detection, so `import_godot` and
+`refresh_texture_imports` write explicit `.import` settings for every contract `T_*` texture (and
+any extracted `<glb_stem>_T_*` image copy) inside finalized variant folders, while leaving images
+outside finalized asset folders (such as UI art) untouched and setting no project-wide texture
+importer default:
+
+| Texture kind | `compress/mode` | `compress/high_quality` | `compress/normal_map` | `mipmaps/generate` |
+|---|---|---|---|---|
+| `T_*_BC`, `T_*_BC_<Variant>`, `T_*_ORM` (mesh and terrain layer) | `2` (VRAM Compressed) | `false` | `0` | `true` |
+| `T_*_N` (mesh and terrain layer) | `2` (VRAM Compressed) | `false` | `1` (Enabled) | `true` |
+| Terrain `T_<Name>_Splat`, `T_<Name>_Height` | `0` (Lossless) | `false` | `0` | `false` |
+
+Unrelated keys in an existing `.import` file (such as `uid` or custom parameters) are preserved;
+the four keys above are overwritten on every run. Onboarding, `import_godot`, and
+`refresh_texture_imports` also ensure `game/project.godot` enables both
+`rendering/textures/vram_compression/import_s3tc_bptc=true` and
+`rendering/textures/vram_compression/import_etc2_astc=true` (and the Web export preset enables
+`vram_texture_compression/for_mobile=true`).
+
 ### Variant references in game code
 
 Desktop and Mobile are separate files, and a build ships only one of them:

@@ -353,6 +353,29 @@ def refresh_audio_table(project: str | None = None) -> dict[str, Any]:
         return {"error": error_dict(error)}
 
 
+def refresh_texture_imports(
+    project: str | None = None,
+    assets: list[dict[str, str]] | None = None,
+    *,
+    export_root: str | None = None,
+    godot: GodotRunner | None = None,
+) -> dict[str, Any]:
+    """Apply VRAM texture import settings to existing finalized assets without Blender (#329).
+
+    ``project`` defaults to ``PROJECT_DIR``, ``CLAUDE_PROJECT_DIR``, else the working directory.
+    ``assets`` optionally restricts the refresh to ``[{"category": ..., "collection": ...}, ...]``.
+    Returns ``{"changed_textures": [...], "project_updated": bool, "imported": bool}``, or
+    ``{"error": {code, message, remediation, stage}}`` with ``import_godot.project_missing``,
+    ``godot.not_found``, ``import_godot.import_failed``, or ``finalize.invalid_request``.
+    """
+    from nmg_game_dev.godot.textures import refresh_texture_imports as _refresh
+
+    try:
+        return _refresh(project, assets=assets, export_root=export_root, runner=godot)
+    except PipelineError as error:
+        return {"error": error_dict(error)}
+
+
 def get_provider_config(project: str | None = None) -> dict[str, Any]:
     """Return the effective merged provider routing config from ``nmg-providers.json`` (#340).
 

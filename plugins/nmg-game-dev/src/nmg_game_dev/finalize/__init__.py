@@ -17,6 +17,7 @@ from .mcp_tools import (
     list_material_variants,
     reduce_asset,
     refresh_audio_table,
+    refresh_texture_imports,
     run_finalize_step,
 )
 from .service import FinalizeService, build_request, default_budgets_path
@@ -36,5 +37,6 @@ __all__ = [
     "list_material_variants",
     "reduce_asset",
     "refresh_audio_table",
+    "refresh_texture_imports",
     "run_finalize_step",
 ]

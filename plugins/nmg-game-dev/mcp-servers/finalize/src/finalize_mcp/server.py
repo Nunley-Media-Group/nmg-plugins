@@ -28,6 +28,7 @@ from nmg_game_dev.finalize import import_audio as _import_audio
 from nmg_game_dev.finalize import list_material_variants as _list_material_variants
 from nmg_game_dev.finalize import reduce_asset as _reduce_asset
 from nmg_game_dev.finalize import refresh_audio_table as _refresh_audio_table
+from nmg_game_dev.finalize import refresh_texture_imports as _refresh_texture_imports
 from nmg_game_dev.finalize import run_finalize_step as _run_finalize_step
 
 logger = logging.getLogger("finalize_mcp")
@@ -280,6 +281,24 @@ def refresh_audio_table(project: str | None = None) -> dict[str, Any]:
     written). project defaults to CLAUDE_PROJECT_DIR, else the working directory.
     """
     return _logged(_refresh_audio_table(project=project))
+
+
+@mcp.tool(name="refresh_texture_imports")
+def refresh_texture_imports(
+    project: str | None = None,
+    assets: list[dict[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Apply VRAM-compressed texture import settings to finalized assets without Blender (#329).
+
+    Ensures project.godot enables S3TC/BPTC and ETC2/ASTC, writes compress/mode=2,
+    compress/high_quality=false, mipmaps/generate=true (normal_map=1 for T_*_N, Lossless for
+    terrain T_<Name>_Splat and T_<Name>_Height) on contract textures and extracted .glb copies,
+    and runs one headless Godot import when anything changed. When nothing changes, writes nothing
+    and skips Godot. Returns {"changed_textures": [...], "project_updated": bool, "imported": bool}
+    or an error object with import_godot.project_missing, godot.not_found,
+    import_godot.import_failed, or finalize.invalid_request.
+    """
+    return _logged(_refresh_texture_imports(project=project, assets=assets))
 
 
 @mcp.tool(name="get_provider_config")
