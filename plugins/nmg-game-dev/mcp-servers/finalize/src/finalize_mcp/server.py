@@ -1,9 +1,10 @@
 """The ``finalize`` MCP server (#69).
 
-Registers ten tools over ``nmg_game_dev``: ``finalize_asset``, ``run_finalize_step``,
+Registers twelve tools over ``nmg_game_dev``: ``finalize_asset``, ``run_finalize_step``,
 ``reduce_asset`` (#139), ``get_finalize_job``, ``list_material_variants`` (#148), ``import_audio``
 (#155), ``refresh_audio_table`` (#237), ``game_screenshot`` (#251), ``check_finalized`` (#247),
-and ``get_provider_config`` (#340).
+``get_provider_config`` (#340), ``generate_gemini_music`` (#342), and ``generate_gemini_speech``
+(#342).
 The tool logic lives in the package, so the CLI and this server share one implementation.  stdout
 is the MCP channel, so logs go to stderr only.
 """
@@ -19,6 +20,8 @@ from mcp.server.fastmcp import FastMCP
 from nmg_game_dev.finalize import check_finalized as _check_finalized
 from nmg_game_dev.finalize import finalize_asset as _finalize_asset
 from nmg_game_dev.finalize import game_screenshot as _game_screenshot
+from nmg_game_dev.finalize import generate_gemini_music as _generate_gemini_music
+from nmg_game_dev.finalize import generate_gemini_speech as _generate_gemini_speech
 from nmg_game_dev.finalize import get_finalize_job as _get_finalize_job
 from nmg_game_dev.finalize import get_provider_config as _get_provider_config
 from nmg_game_dev.finalize import import_audio as _import_audio
@@ -290,6 +293,71 @@ def get_provider_config(project: str | None = None) -> dict[str, Any]:
     or providers.unknown_provider.
     """
     return _logged(_get_provider_config(project=project))
+
+
+@mcp.tool(name="generate_gemini_music")
+def generate_gemini_music(
+    prompt: str,
+    model: str | None = None,
+    instrumental: bool = True,
+    lyrics: str | None = None,
+    output_format: str = "wav",
+    output: str | None = None,
+    name: str | None = None,
+    generations_count: int = 1,
+    project: str | None = None,
+) -> dict[str, Any]:
+    """Generate strictly one Lyria 4 music track via native Gemini API (v1beta, 300s timeout).
+
+    Uses GEMINI_API_KEY from env or git-ignored <project>/.env, keeps music instrumental unless
+    instrumental=false with user-supplied lyrics verbatim, and never auto-retries on failure or
+    HTTP 429 (gemini.credits_depleted). Saves 48 kHz WAV or MP3 for import_audio(kind='music').
+    """
+    return _logged(
+        _generate_gemini_music(
+            prompt=prompt,
+            model=model,
+            instrumental=instrumental,
+            lyrics=lyrics,
+            output_format=output_format,
+            output=output,
+            name=name,
+            generations_count=generations_count,
+            project=project,
+        )
+    )
+
+
+@mcp.tool(name="generate_gemini_speech")
+def generate_gemini_speech(
+    text: str,
+    model: str | None = None,
+    voice: str | None = None,
+    style: str | None = None,
+    output: str | None = None,
+    name: str | None = None,
+    generations_count: int = 1,
+    project: str | None = None,
+) -> dict[str, Any]:
+    """Generate strictly one Gemini 3.8 Flash TTS speech clip (.wav) via native Gemini API.
+
+    Uses GEMINI_API_KEY from env or git-ignored <project>/.env, preserves inline vocal tags such as
+    <laugh> and <sigh>, supports optional voice and style controls, and never auto-retries on
+    failure or HTTP 429 (gemini.credits_depleted). Import the returned .wav with
+    import_audio(kind='sfx').
+    """
+    return _logged(
+        _generate_gemini_speech(
+            text=text,
+            model=model,
+            voice=voice,
+            style=style,
+            output=output,
+            name=name,
+            generations_count=generations_count,
+            project=project,
+        )
+    )
 
 
 @mcp.tool(name="game_screenshot")

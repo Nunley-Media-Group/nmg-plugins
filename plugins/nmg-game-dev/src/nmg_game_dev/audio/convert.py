@@ -22,8 +22,8 @@ import miniaudio
 from nmg_game_dev.audio.errors import AudioError
 
 _DECODE_REMEDIATION: Final = (
-    "The file could not be decoded. Re-export it from ElevenLabs as WAV, MP3, OGG, or FLAC, or "
-    "check that the file is not truncated, then import it again."
+    "The file could not be decoded. Re-export or regenerate it from your audio provider as WAV, "
+    "MP3, OGG, or FLAC, or check that the file is not truncated, then import it again."
 )
 _SAMPLE_WIDTH_BYTES: Final = 2
 _DECODE_ERRORS: Final = (miniaudio.DecodeError, wave.Error, EOFError)

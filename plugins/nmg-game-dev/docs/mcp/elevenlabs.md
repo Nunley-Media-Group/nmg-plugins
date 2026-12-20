@@ -1,7 +1,12 @@
-# ElevenLabs audio: sound effects and music through the official MCP
+# ElevenLabs audio: sound effects, music, and speech through the official MCP
 
-nmg-game-dev does not generate audio. The official ElevenLabs MCP server generates sound effects and
-music, and you run it yourself, with your own key. nmg-game-dev takes the file that server saves and
+> **Multi-provider routing:** `/generate-audio` routes `music`, `sfx`, and `speech` from
+> `nmg-providers.json`. ElevenLabs is **optional** and can be used alongside or in place of the
+> native Gemini API providers (**Lyria 4** for music and **Gemini 3.8 Flash TTS** for speech; see
+> [gemini-audio.md](gemini-audio.md)). You can override any role per request in either direction.
+
+The official ElevenLabs MCP server generates sound effects, music, and speech, and you run it
+yourself, with your own key. nmg-game-dev takes the file that server saves and
 imports it: a 16-bit WAV under `SourceArt/Audio/`, and an audio stream in the consumer's Godot
 project, imported with `godot --headless`. Nothing here calls the
 ElevenLabs API or reads an ElevenLabs key, and `.mcp.json` declares no ElevenLabs server.
@@ -309,9 +314,10 @@ Argument errors exit 2.
 
 ## Scope
 
-- nmg-game-dev imports saved audio. It does not generate audio, and it does not handle ElevenLabs
-  keys or call the ElevenLabs API. It finishes only the game copy (trim, cut, loop crossfade, and
-  loudness), and the stored WAV under `SourceArt/Audio/` stays as you saved it.
+- nmg-game-dev does not handle ElevenLabs keys or call the ElevenLabs API. Native Gemini API audio
+  (`lyria-4` music and `gemini-3.8-flash-tts` speech) is documented in
+  [gemini-audio.md](gemini-audio.md). nmg-game-dev finishes only the game copy (trim, cut, loop
+  crossfade, and loudness), and the stored WAV under `SourceArt/Audio/` stays as you saved it.
 - Each import makes one audio stream resource; `import_audio` does not create buses, players, or
   effects. `NmgAudio` ensures the `Music` and `SFX` buses at runtime.
 - Importing a different file over an imported sound is not supported. Re-importing the same file,
