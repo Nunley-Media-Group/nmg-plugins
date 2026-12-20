@@ -60,22 +60,49 @@ and any export. A failing smoke run stops the ship with `ship.smoke_failed`, and
 
 ## Screenshots
 
-A screenshot runs the game in a window, saves the root viewport as a PNG after a delay, and quits:
+A screenshot runs the game in a window, saves the root viewport as a PNG, and quits:
 
 ```
 uv run --project "${CLAUDE_PLUGIN_ROOT}" python -m nmg_game_dev.godot shot build/shots/forest.png --after 3 -- --at=Forest --hour=18
 ```
 
 The game runs with your launch options after `--`, plus `--nmg-test-saves`, `--nmg-shot=<absolute
-path>`, and `--nmg-shot-after=<seconds>`. On success the command prints the result as JSON, with `path`, `width`, `height`, and
-`exit_warnings`, and exits 0. `exit_warnings` lists any Godot stdout or stderr lines containing
-`"leaked at exit"` or `"still in use at exit"` (empty list when clean); a leak warning never fails
-the shot. `--after` defaults to 3 seconds, and the run is bounded by `after` plus 60 seconds. A
-relative path resolves against the consumer root. The window needs a display, so run this on a
-machine with a desktop session, not a headless CI host.
+path>`, and `--nmg-shot-after=<seconds>`.
 
-Before quitting a shot run (exit code `0` after a saved PNG, or `1` after a failed save),
-`NmgLaunch` runs this shutdown sequence in order:
+### Event-triggered screenshots
+
+To capture brief gameplay moments instead of waiting for a fixed delay, pass one or more repeatable
+`--on NAME` flags (or `--on any`):
+
+```
+uv run --project "${CLAUDE_PLUGIN_ROOT}" python -m nmg_game_dev.godot shot build/shots/ride.png --on rider_thrown --on impact_word --after 20 -- --at=Track
+```
+
+This adds `--nmg-shot-on=<comma-separated names>` (or `any`), which switches `--nmg-shot` into event
+mode:
+
+- Game code calls `NmgLaunch.request_shot(name)` (returns `true` if accepted, `false` if ignored).
+  Outside a shot run or in timed mode, `request_shot()` is a no-op returning `false`.
+- One selected name (or `any`, which accepts the first request with any name or none) saves to the
+  `--nmg-shot` path. Several selected names save beside it as `<dir>/<stem>-<name>.png`.
+- Repeated requests for an already-captured name and requests for unselected names are ignored.
+- Without `--nmg-shot-on`, `--nmg-shot-after` is the capture delay. With `--nmg-shot-on`, it is the
+  timeout waiting for every selected shot (exits 1 naming missing shots; no fallback image is taken,
+  and PNGs already captured stay on disk).
+- `NmgLaunch` does not pause the tree before capture. The saved frame is the first one drawn after
+  the request (`RenderingServer.frame_post_draw`). The timer uses Godot's `create_timer` defaults,
+  so it keeps counting while the tree is paused and follows `Engine.time_scale`.
+
+On success the command prints JSON with `path`, `width`, `height`, and `exit_warnings` for timed
+mode, one selected name, or `any`, or `{"shots": [{"name", "path", "width", "height"}, ...],
+"exit_warnings"}` when several names are selected, and exits 0. `exit_warnings` lists any Godot
+stdout or stderr lines containing `"leaked at exit"` or `"still in use at exit"` (empty list when
+clean); a leak warning never fails the shot. `--after` defaults to 3 seconds, and the process is
+bounded by `after` plus 60 seconds. A relative path resolves against the consumer root. The window
+needs a display, so run this on a machine with a desktop session, not a headless CI host.
+
+Before quitting a shot run (exit code `0` after saved PNG(s), or `1` after a failed save or
+timeout), `NmgLaunch` runs this shutdown sequence in order:
 
 1. Emit `NmgLaunch.about_to_quit(exit_code)` once.
 2. Propagate `NOTIFICATION_WM_CLOSE_REQUEST` through the scene tree.
@@ -88,9 +115,10 @@ Cleanup done in an `about_to_quit` handler must finish without awaiting past the
 without `--nmg-shot` never run this shutdown sequence.
 
 The finalize MCP server exposes the same capture as the `game_screenshot` tool. It takes `path`,
-`after` (0 to 60 seconds, default 3), and `options` (a list of launch options such as
-`["--at=Forest", "--hour=18"]`), and returns `{"path", "width", "height", "exit_warnings"}`. See
-[docs/mcp/finalize.md](../mcp/finalize.md#game_screenshot-251).
+`after` (0 to 60 seconds, default 3), `options` (a list of launch options such as
+`["--at=Forest", "--hour=18"]`), and optional `on` (a list of shot names or `["any"]`), and returns
+`{"path", "width", "height", "exit_warnings"}` (or `{"shots": [...], "exit_warnings"}` for several
+names). See [docs/mcp/finalize.md](../mcp/finalize.md#game_screenshot-251).
 
 ## Failures
 
@@ -98,7 +126,9 @@ The finalize MCP server exposes the same capture as the `game_screenshot` tool. 
 |---|---|---|
 | `smoke.runtime_error` | The smoke run printed an error line or exited non-zero | Fix the first error line, then rerun |
 | `smoke.timeout` | The smoke run did not finish in time | Make sure the main scene quits after its frames and does not hang, or raise `NMG_GODOT_TIMEOUT_S` |
-| `shot.no_image` | The game exited without writing the PNG | Check that the game starts in a window and that `NmgLaunch` is registered. The message carries the last output lines |
+| `shot.no_image` | The game exited without writing the PNG (timed mode) | Check that the game starts in a window and that `NmgLaunch` is registered. The message carries the last output lines |
+| `shot.not_requested` | One or more named shots in `on` were never captured | Check that the game calls `NmgLaunch.request_shot("<name>")` with that exact name, or raise `after` |
+| `shot.invalid_on` | A shot name is empty, has invalid characters, or mixes `any` with other names | Pass names matching `[A-Za-z0-9_-]+`, or `any` alone |
 | `shot.invalid_path` | The path is a folder, or its folder cannot be written to | Pass a `.png` file path in a folder you can write to |
 | `shot.invalid_after` | `after` is negative (CLI) or outside 0 to 60 seconds (tool) | Pass a shorter or non-negative delay |
 | `godot.not_found` | No Godot binary | Install Godot 4 or set `GODOT_BIN` |

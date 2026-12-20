@@ -104,13 +104,14 @@
     },
     {
       "name": "game_screenshot",
-      "description": "Save a PNG of the running consumer game after a delay, so an asset can be reviewed under the game's own lighting and materials. Runs the Godot project in a window with the launch options and NmgLaunch's --nmg-shot flag: the root viewport is written to path, NmgLaunch runs its clean shutdown sequence (about_to_quit, close request, image release, scene free, one processed frame, deferred quit), and the game exits. A relative path resolves against the consumer project. Returns {path, width, height, exit_warnings} (where exit_warnings lists any stdout/stderr lines containing \"leaked at exit\" or \"still in use at exit\" without failing the shot), or an error object with shot.invalid_after, shot.invalid_path (path is a folder or cannot be written), godot.project_missing, godot.not_found, or shot.no_image (the game exited without writing the PNG; the message carries its last output lines).",
+      "description": "Save one or more PNGs of the running consumer game, so an asset or gameplay moment can be reviewed under the game's own lighting and materials. Runs the Godot project in a window with the launch options and NmgLaunch's --nmg-shot flag (plus --nmg-shot-on when on is given). Without on, waits after seconds and writes one PNG. With on (a list of shot names matching [A-Za-z0-9_-]+, or [\"any\"]), waits up to after seconds for NmgLaunch.request_shot(name); one name or \"any\" writes to path, several write beside it as <dir>/<stem>-<name>.png. NmgLaunch does not pause the tree, captures the first frame drawn after each request, and runs its clean shutdown sequence (about_to_quit, close request, image release, scene free, one processed frame, deferred quit). A relative path resolves against the consumer project. Returns {path, width, height, exit_warnings} or {shots: [{name, path, width, height}, ...], exit_warnings}, or an error object with shot.invalid_after, shot.invalid_on, shot.invalid_path, godot.project_missing, godot.not_found, shot.not_requested, or shot.no_image.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "path": {"type": "string", "description": "Where to write the PNG. A relative path resolves against the consumer project."},
+          "path": {"type": "string", "description": "Where to write the PNG (base path when multiple shot names are given). A relative path resolves against the consumer project."},
           "after": {"type": "number", "minimum": 0, "maximum": 60, "default": 3},
-          "options": {"type": ["array", "null"], "items": {"type": "string"}, "description": "Launch options for the game, for example [\"--at=Forest\", \"--hour=18\"]."}
+          "options": {"type": ["array", "null"], "items": {"type": "string"}, "description": "Launch options for the game, for example [\"--at=Forest\", \"--hour=18\"]."},
+          "on": {"type": ["array", "null"], "items": {"type": "string"}, "description": "Optional gameplay moment names passed as --nmg-shot-on (matching [A-Za-z0-9_-]+), or [\"any\"]."}
         },
         "required": ["path"]
       }

@@ -7,6 +7,7 @@ save the root viewport to that PNG and quit. It then reads the PNG header for th
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
@@ -20,6 +21,7 @@ SHOT_GRACE_S: Final = 60.0
 """Seconds past ``after`` that a windowed run may take before it is stopped."""
 NO_IMAGE_TAIL: Final = 20
 PNG_SIGNATURE: Final = b"\x89PNG\r\n\x1a\n"
+SHOT_NAME_RE: Final = re.compile(r"^[A-Za-z0-9_-]+$")
 EXIT_WARNING_MARKERS: Final = ("leaked at exit", "still in use at exit")
 NO_IMAGE_REMEDIATION: Final = (
     "Check that the game starts in a window and that NmgLaunch is registered as an autoload, then "
@@ -29,11 +31,54 @@ NO_IMAGE_REMEDIATION: Final = (
 __all__ = [
     "EXIT_WARNING_MARKERS",
     "SHOT_GRACE_S",
+    "SHOT_NAME_RE",
     "extract_exit_warnings",
     "png_size",
     "shot_args",
+    "shot_output_path",
     "take_shot",
+    "validate_shot_names",
 ]
+
+
+def validate_shot_names(on: Sequence[str] | None) -> list[str]:
+    """Validate and deduplicate event shot names for ``--nmg-shot-on``.
+
+    Names must contain only ASCII letters, digits, ``_``, or ``-``. ``"any"`` must stand alone.
+    """
+    if not on:
+        return []
+    deduped: list[str] = []
+    for raw in on:
+        if not raw or not SHOT_NAME_RE.match(raw):
+            raise PipelineError(
+                code="shot.invalid_on",
+                message=(
+                    f"Invalid shot name {raw!r}. Names must be non-empty and contain only "
+                    "letters, digits, '_', or '-'."
+                ),
+                remediation=(
+                    "Pass shot names matching [A-Za-z0-9_-]+, or 'any' alone, for --on / on."
+                ),
+                stage="shot",
+            )
+        if raw not in deduped:
+            deduped.append(raw)
+    if "any" in deduped and len(deduped) > 1:
+        raise PipelineError(
+            code="shot.invalid_on",
+            message="'any' cannot be combined with other shot names.",
+            remediation="Pass 'any' alone, or pass an explicit list of shot names.",
+            stage="shot",
+        )
+    return deduped
+
+
+def shot_output_path(base: Path, name: str, count: int) -> Path:
+    """Derive the output PNG path for one selected shot name, matching ``NmgLaunch``."""
+    if count <= 1 or not name:
+        return base
+    return base.with_name(f"{base.stem}-{name}{base.suffix}")
 
 
 def extract_exit_warnings(stdout: str, stderr: str) -> list[str]:
@@ -45,15 +90,25 @@ def extract_exit_warnings(stdout: str, stderr: str) -> list[str]:
     ]
 
 
-def shot_args(path: Path, after: float, options: Sequence[str]) -> list[str]:
+def shot_args(
+    path: Path,
+    after: float,
+    options: Sequence[str],
+    *,
+    on: Sequence[str] | None = None,
+) -> list[str]:
     """The Godot arguments for a screenshot: the game's launch options, then the shot flags."""
-    return [
+    args = [
         "--",
         *options,
         "--nmg-test-saves",
         f"--nmg-shot={path}",
         f"--nmg-shot-after={after:g}",
     ]
+    names = validate_shot_names(on)
+    if names:
+        args.append(f"--nmg-shot-on={','.join(names)}")
+    return args
 
 
 def png_size(path: Path) -> tuple[int, int] | None:
@@ -74,17 +129,20 @@ def take_shot(
     after: float,
     options: Sequence[str],
     *,
+    on: Sequence[str] | None = None,
     runner: GodotRunner | None = None,
     env: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Save a PNG of the running game and return ``{path, width, height, exit_warnings}``.
+    """Save one or more PNGs of the running game and return their size(s) and ``exit_warnings``.
 
-    ``path`` becomes absolute, its folder is created, and a stale file there is removed first. With
-    no ``runner``, the windowed ``SubprocessGodotRunner`` runs the binary from ``env``, so
-    ``godot.not_found`` propagates. A path that cannot be prepared (a folder, or an unwritable
-    parent) raises ``shot.invalid_path``; a missing or non-PNG result raises ``shot.no_image``.
-    ``exit_warnings`` collects any stdout/stderr lines containing ``"leaked at exit"`` or
-    ``"still in use at exit"`` without failing the shot.
+    Without ``on``, waits ``after`` seconds and returns ``{path, width, height, exit_warnings}``.
+    With ``on``, waits up to ``after`` seconds for ``NmgLaunch.request_shot(name)``: one selected
+    name (or ``"any"``) writes to ``path`` and returns ``{path, width, height, exit_warnings}``;
+    several names write to ``<dir>/<stem>-<name>.png`` and return
+    ``{shots: [{name, path, width, height}, ...], exit_warnings}``.
+
+    Invalid names raise ``shot.invalid_on`` before launch. Missing event captures raise
+    ``shot.not_requested``; missing timed captures raise ``shot.no_image``.
     """
     if not 0 <= after:
         raise PipelineError(
@@ -93,10 +151,17 @@ def take_shot(
             remediation="Pass a non-negative number of seconds for after.",
             stage="shot",
         )
+    names = validate_shot_names(on)
     target = path.absolute()
+    expected: list[tuple[str, Path]] = (
+        [(name, shot_output_path(target, name, len(names))) for name in names]
+        if names
+        else [("", target)]
+    )
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.unlink(missing_ok=True)
+        for _name, out_path in expected:
+            out_path.unlink(missing_ok=True)
     except OSError as exc:
         raise PipelineError(
             code="shot.invalid_path",
@@ -108,12 +173,33 @@ def take_shot(
         runner if runner is not None else SubprocessGodotRunner(resolve_godot(env), headless=False)
     )
     result = active.run(
-        shot_args(target, after, options), project=project_dir, timeout=after + SHOT_GRACE_S
+        shot_args(target, after, options, on=names),
+        project=project_dir,
+        timeout=after + SHOT_GRACE_S,
     )
-    size = png_size(target)
-    if size is None:
+    exit_warnings = extract_exit_warnings(result.stdout, result.stderr)
+    sizes: list[tuple[str, Path, tuple[int, int] | None]] = [
+        (name, out_path, png_size(out_path)) for name, out_path in expected
+    ]
+    missing = [name for name, _out_path, size in sizes if size is None]
+    if missing:
         lines = [line for line in f"{result.stdout}\n{result.stderr}".splitlines() if line.strip()]
         tail = "\n".join(lines[-NO_IMAGE_TAIL:]) or "(Godot printed no output)"
+        if names:
+            joined = ", ".join(missing)
+            first = missing[0]
+            raise PipelineError(
+                code="shot.not_requested",
+                message=(
+                    f"Missing requested screenshot(s): {joined} "
+                    f"(Godot exited {result.returncode}). Last output:\n{tail}"
+                ),
+                remediation=(
+                    f'Check that the game calls NmgLaunch.request_shot("{first}") with that exact '
+                    "name, or raise after."
+                ),
+                stage="shot",
+            )
         raise PipelineError(
             code="shot.no_image",
             message=(
@@ -123,10 +209,19 @@ def take_shot(
             remediation=NO_IMAGE_REMEDIATION,
             stage="shot",
         )
-    width, height = size
+    if len(names) > 1:
+        shots = [
+            {"name": name, "path": str(out_path), "width": size[0], "height": size[1]}
+            for name, out_path, size in sizes
+            if size is not None
+        ]
+        return {"shots": shots, "exit_warnings": exit_warnings}
+    _name, out_path, single_size = sizes[0]
+    assert single_size is not None
+    width, height = single_size
     return {
-        "path": str(target),
+        "path": str(out_path),
         "width": width,
         "height": height,
-        "exit_warnings": extract_exit_warnings(result.stdout, result.stderr),
+        "exit_warnings": exit_warnings,
     }

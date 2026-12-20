@@ -41,6 +41,16 @@ def _parser() -> argparse.ArgumentParser:
     shot = commands.add_parser("shot", help="Save a PNG of the running game after a delay.")
     shot.add_argument("path", type=Path, help="Where to write the PNG.")
     shot.add_argument("--after", type=float, default=3.0, help="Seconds to wait before saving.")
+    shot.add_argument(
+        "--on",
+        action="append",
+        dest="on",
+        default=None,
+        metavar="NAME",
+        help=(
+            "Named gameplay moment(s) to capture via NmgLaunch.request_shot (repeatable, or 'any')."
+        ),
+    )
     shot.add_argument("--project", type=Path, default=None)
     return parser
 
@@ -70,7 +80,7 @@ def main(argv: Sequence[str] | None = None, *, runner: GodotRunner | None = None
             run_smoke(active, game, args.frames)
             print(f"smoke passed ({args.frames} frames)")
             return 0
-        info = take_shot(game, args.path, args.after, options, runner=runner)
+        info = take_shot(game, args.path, args.after, options, on=args.on, runner=runner)
         print(json.dumps(info))
         return 0
     except PipelineError as error:
