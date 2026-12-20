@@ -11,6 +11,14 @@ extends Node3D
 ##
 ## In the editor it shows the Desktop variant as a preview, so a designer composing the level sees
 ## the terrain. The preview child has no owner, so it is never saved into the scene.
+##
+## Scripts that need the loaded model should connect to instance_loaded or await it before this
+## node is ready, or call get_instance() after loading. Both reflect the editor preview as well,
+## so runtime-only handlers can guard with Engine.is_editor_hint().
+
+## Emitted once after a variant instance is added as a child, including for the editor preview.
+## Connect to this signal or await it before the node is ready to avoid depending on child order.
+signal instance_loaded(node: Node)
 
 const NmgAssetsScript: GDScript = preload("res://addons/nmg_game_dev/nmg_assets.gd")
 
@@ -39,6 +47,13 @@ func variant_path(mobile: bool) -> String:
 	return resolved
 
 
+## Return the currently loaded variant instance, or null when none is loaded or it was freed.
+func get_instance() -> Node:
+	if _instance != null and is_instance_valid(_instance):
+		return _instance
+	return null
+
+
 ## Replace any previous instance with the Desktop variant, unowned so it is never saved. The
 ## editor calls this when the node enters the tree and whenever scene_path changes.
 func preview() -> Node:
@@ -48,9 +63,11 @@ func preview() -> Node:
 	return instance_variant(false)
 
 
-## Load the variant scene and add it as an unowned child. Returns the child, or null with a
-## warning when the variant scene does not exist or is not a PackedScene.
+## Replace any previous instance with the variant scene as an unowned child and emit
+## instance_loaded after adding it. Returns the child, or null with a warning when the variant
+## scene does not exist or is not a PackedScene.
 func instance_variant(mobile: bool) -> Node:
+	_clear()
 	var path: String = variant_path(mobile)
 	if not ResourceLoader.exists(path):
 		push_warning("NmgVariantScene: %s does not exist; nothing was instanced." % path)
@@ -59,9 +76,11 @@ func instance_variant(mobile: bool) -> Node:
 	if packed == null:
 		push_warning("NmgVariantScene: %s is not a scene; nothing was instanced." % path)
 		return null
-	_instance = packed.instantiate()
-	add_child(_instance)
-	return _instance
+	var loaded: Node = packed.instantiate()
+	_instance = loaded
+	add_child(loaded)
+	instance_loaded.emit(loaded)
+	return loaded
 
 
 func _clear() -> void:
