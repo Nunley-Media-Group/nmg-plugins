@@ -65,11 +65,15 @@ order:
    $Audio.stinger("Fanfare")    # the music ducks by duck_db until the stinger finishes
    ```
 
-The component has six methods:
+The component has ten methods:
 
 | Method | Behavior |
 |--------|----------|
 | `sfx(name, position := Vector3.ZERO)` | A sound effect. A zero position plays it without a place; any other position plays it through an `AudioStreamPlayer3D` there, at a pitch within `pitch_jitter` of 1. |
+| `sfx_on(name, target)` | Plays a sound effect attached to a `Node3D` on the `SFX` bus with `pitch_jitter`. It follows the node and stops and frees itself when finished or when the node leaves the tree. |
+| `loop_player(name, attach_to := null)` | Returns a caller-owned looping player (`AudioStreamPlayer3D` parented to `attach_to`, or unparented `AudioStreamPlayer`) on the `SFX` bus, not yet playing. Duplicates the stream so the cached resource is unchanged; the caller starts, stops, and frees it. |
+| `stream_for(name)` | Returns the imported `AudioStream` for `name`, or `null` after the shared single `NmgAudio:` warning per missing name. |
+| `current_music()` | Returns the active music track name, or an empty `StringName` when no track has started. |
 | `ui(name)` | A non-positional UI sound at the sfx volume, with no pitch change. |
 | `music(name)` | A music track. It crossfades from the track playing over `crossfade_seconds` and replays the track when it finishes. A repeat of the playing track does nothing. |
 | `stinger(name)` | A one-shot over the music, at its own pitch (no `pitch_jitter`). The music drops by `duck_db` while the stinger plays and returns when it finishes. |
