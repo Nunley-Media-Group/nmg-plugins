@@ -25,7 +25,7 @@ argument error.
 
 | Item | Found as | Converted to |
 |------|----------|--------------|
-| `asset:<Category>/<Name>` | every `Content/<Category>/<Name>/Mobile/nmg-asset.json`; the asset class is its `class` | a full finalize of the single `SourceArt/**/<Name>.blend` (names compared case-insensitively), collection `<Name>`, into `game/assets/<Category>/<Name>/{Desktop,Mobile}/` |
+| `asset:<Category>/<Name>` | every `Content/<Category>/<Name>/Mobile/nmg-asset.json`; the asset class is its `class` | a full finalize of the single `SourceArt/**/<Name>.blend` (names compared case-insensitively), collection `<Name>`, into `game/assets/<Category>/<Name>/{Desktop,Mobile}/`, resolving `nmg-budgets.json` and `<Name>.material-variants.json` through the same finalize request builder as `/finalize-asset` |
 | `audio:SFX/<Name>` | `SourceArt/Audio/SFX/<Name>.wav` | `game/assets/Audio/<Name>.wav`, imported as `AudioStreamWAV` |
 | `audio:Music/<Name>` | `SourceArt/Audio/Music/<Name>.wav` | `game/assets/Audio/<Name>.ogg` (ffmpeg), imported as a looping `AudioStreamOggVorbis` |
 | `scaffold:<type>/<Name>` | backlog entries of type region, mission, or system with status `scaffolded` | the Godot files `/design` scaffolds: `game/levels/`, `game/missions/`, `game/systems/` |

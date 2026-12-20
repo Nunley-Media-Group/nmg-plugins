@@ -12,10 +12,12 @@ also pass their contract reports through ``quality.contract.gate``.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 from typing import Any, Final, Literal
 
 from nmg_game_dev.quality.contract import gate, load_report
@@ -48,9 +50,9 @@ STEP_ORDER: Final[tuple[StepName, ...]] = (
 VARIANTS: Final[tuple[str, ...]] = ("Desktop", "Mobile")
 ENVELOPE_SCHEMA_VERSION: Final = 1
 
-# Bumped to "5" for #249: the Godot import replaced the earlier engine import, so no cache entry
-# written before it can satisfy import_godot.
-_STEP_VERSION: Final = "5"
+# Bumped to "6" for #318: whole-step keys now hash the asset class's effective Desktop and Mobile
+# budgets rather than the raw budget table and override file bytes.
+_STEP_VERSION: Final = "6"
 # Mirrors BAKE_VERSION in the add-on's bake_core/cache.py, which imports bpy.  Only the bake key
 # carries it, so a bake change (#240) misses cached bake outputs without moving _STEP_VERSION.
 _BAKE_VERSION: Final = "2"
@@ -134,17 +136,54 @@ def ordered_steps(steps: tuple[str, ...] | list[str]) -> tuple[StepName, ...]:
     return tuple(name for name in STEP_ORDER if name in needed)
 
 
-def budget_fingerprint(budgets_path: Path | None) -> str:
-    """Return a hash of the budget table and the override file, if any.
+def _load_budgets_module() -> ModuleType:
+    """Load the add-on's pure-Python budget table without importing ``bpy``."""
+    if not _BUDGET_TABLE.is_file():
+        raise PipelineError(
+            code="variants.budget_override_invalid",
+            message=f"Budget table not found: {_BUDGET_TABLE}",
+            remediation="Restore plugins/nmg-game-dev-blender-addon/utils/budgets.py.",
+            stage="finalize",
+        )
+    spec = importlib.util.spec_from_file_location("nmg_game_dev_addon_budgets", _BUDGET_TABLE)
+    if spec is None or spec.loader is None:
+        raise PipelineError(
+            code="variants.budget_override_invalid",
+            message=f"Could not load budget table at {_BUDGET_TABLE}",
+            remediation="Restore plugins/nmg-game-dev-blender-addon/utils/budgets.py.",
+            stage="finalize",
+        )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
-    A change to either changes every step key that depends on budgets, without resolving budgets in
-    the host process.
+
+def budget_fingerprint(budgets_path: Path | None, asset_class: str) -> str:
+    """Return a hash of the effective Desktop and Mobile budgets for ``asset_class``.
+
+    Resolves the contract budget table and optional ``nmg-budgets.json`` overrides without
+    importing ``bpy``, then hashes canonical JSON of ``{"desktop": ..., "mobile": ...}`` so
+    formatting changes and overrides for other classes leave the key unchanged.  Raises
+    ``PipelineError`` (``variants.budget_override_invalid``) when the override file or class is
+    invalid.
     """
-    digest = hashlib.sha256()
-    digest.update(_BUDGET_TABLE.read_bytes() if _BUDGET_TABLE.is_file() else b"")
-    if budgets_path is not None:
-        digest.update(budgets_path.read_bytes())
-    return digest.hexdigest()
+    budgets = _load_budgets_module()
+    try:
+        effective: dict[str, dict[str, int]] = {
+            str(variant): dict(budgets.resolve_budget(asset_class, budgets_path, variant))
+            for variant in budgets.VARIANTS
+        }
+    except ValueError as error:
+        if not isinstance(error, budgets.BudgetOverrideError):
+            raise
+        raise PipelineError(
+            code=str(error.code),
+            message=str(error.message),
+            remediation=str(error.remediation),
+            stage="finalize",
+        ) from error
+    canonical = json.dumps(effective, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def material_variants_fingerprint(path: Path | None) -> str:

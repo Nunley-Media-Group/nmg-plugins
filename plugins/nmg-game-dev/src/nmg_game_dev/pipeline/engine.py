@@ -154,6 +154,10 @@ def execute(
         progress=progress,
     )
     chain = ordered_steps(tuple(steps))
+    budgets = budget_fingerprint(request.budgets_path, request.asset_class)
+    whole_steps = [step for step in chain if not STEPS[step].per_clip]
+    current_settings = {step: settings_hash(step, request, budgets) for step in whole_steps}
+
     job_dir.mkdir(parents=True, exist_ok=True)
     # The Blender entry reads the request from the job directory, so every run writes it there.
     (job_dir / "request.json").write_text(
@@ -161,9 +165,6 @@ def execute(
     )
 
     asset_hash, checkpoint = _checkpoint(run)
-    budgets = budget_fingerprint(request.budgets_path)
-    whole_steps = [step for step in chain if not STEPS[step].per_clip]
-    current_settings = {step: settings_hash(step, request, budgets) for step in whole_steps}
 
     alias = None if force else cache.alias(asset_hash, job_dir=job_dir)
     alias_mode = alias is not None and all(

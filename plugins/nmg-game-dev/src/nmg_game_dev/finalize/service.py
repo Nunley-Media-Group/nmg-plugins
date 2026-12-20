@@ -6,7 +6,6 @@ tools return a job id at once, or the finished result when it completes within `
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
@@ -63,7 +62,11 @@ class MissingArgumentError(ValueError):
 
 
 def resolve_backlog(
-    collection: str, category: str | None, asset_class: str | None
+    collection: str,
+    category: str | None,
+    asset_class: str | None,
+    *,
+    root: Path | None = None,
 ) -> tuple[str | None, str | None, Path | None]:
     """Fill a missing ``category`` or ``asset_class`` from the design backlog.
 
@@ -71,7 +74,8 @@ def resolve_backlog(
     ``collection``, so a successful ``finalize_asset`` can mark that entry.  An unreadable backlog
     counts as no match.
     """
-    path = backlog_path(project_root())
+    base = project_root() if root is None else root
+    path = backlog_path(base)
     try:
         entry = design_backlog.find_asset(path, collection)
     except (OSError, ValueError):
@@ -85,22 +89,25 @@ def resolve_backlog(
     return category, asset_class, path
 
 
-def default_budgets_path() -> Path | None:
+def default_budgets_path(*, root: Path | None = None) -> Path | None:
     """Return the project's ``nmg-budgets.json`` when it exists, else ``None``.
 
-    The project root is ``PROJECT_DIR`` or ``CLAUDE_PROJECT_DIR`` when set, otherwise the working
-    directory. The add-on's contract defaults apply when this returns ``None``.
+    Uses ``root`` when given; otherwise ``PROJECT_DIR`` or ``CLAUDE_PROJECT_DIR`` when set, else
+    the working directory. The add-on's contract defaults apply when this returns ``None``.
     """
-    candidate = project_root() / BUDGET_FILE
+    base = project_root() if root is None else root
+    candidate = base / BUDGET_FILE
     return candidate if candidate.is_file() else None
 
 
-def default_export_root() -> Path:
+def default_export_root(*, root: Path | None = None) -> Path:
     """Return ``<project>/game/assets``, where finalize writes into the consumer's Godot project.
 
-    The project root is ``CLAUDE_PROJECT_DIR`` when set, otherwise the working directory.
+    Uses ``root`` when given; otherwise ``PROJECT_DIR`` or ``CLAUDE_PROJECT_DIR`` when set, else
+    the working directory.
     """
-    return project_root() / DEFAULT_EXPORT_ROOT
+    base = project_root() if root is None else root
+    return base / DEFAULT_EXPORT_ROOT
 
 
 def resolve_material_variants(
@@ -143,10 +150,13 @@ def build_request(
     device: str = "GPU",
     compatible_with: Sequence[str] = (),
     material_variants_path: str | Path | None = None,
+    root: str | Path | None = None,
 ) -> FinalizeRequest:
-    """Validate the arguments into a ``FinalizeRequest``, defaulting the budget file.
+    """Validate the arguments into a ``FinalizeRequest``, defaulting project files.
 
-    A ``None`` export root is ``<project>/game/assets`` (``default_export_root``).
+    When ``root`` is given, the backlog, default ``nmg-budgets.json``, and default export root
+    resolve against it instead of ``PROJECT_DIR`` / ``CLAUDE_PROJECT_DIR`` / the working
+    directory.  A ``None`` export root is ``<project>/game/assets`` (``default_export_root``).
 
     A ``None`` category or asset class comes from the design backlog (#112 FR5).  Raises
     ``MissingArgumentError`` when neither the argument nor the backlog supplies it, and
@@ -154,13 +164,14 @@ def build_request(
     ``PipelineError`` (``finalize.material_variants_not_found``) for a missing explicit
     material-variants path.
     """
-    category, asset_class, backlog = resolve_backlog(collection, category, asset_class)
-    checked = backlog_path(project_root())
+    base = project_root() if root is None else Path(root)
+    category, asset_class, backlog = resolve_backlog(collection, category, asset_class, root=base)
+    checked = backlog_path(base)
     if category is None:
         raise MissingArgumentError("category", checked)
     if asset_class is None:
         raise MissingArgumentError("asset_class", checked)
-    budgets = Path(budgets_path) if budgets_path else default_budgets_path()
+    budgets = Path(budgets_path) if budgets_path else default_budgets_path(root=base)
     blend_path = Path(blend) if blend else None
     declaration = resolve_material_variants(collection, blend_path, material_variants_path)
     return FinalizeRequest.model_validate(
@@ -168,7 +179,7 @@ def build_request(
             "collection": collection,
             "category": category,
             "asset_class": asset_class,
-            "export_root": Path(export_root) if export_root else default_export_root(),
+            "export_root": Path(export_root) if export_root else default_export_root(root=base),
             "blend": blend_path,
             "budgets_path": budgets,
             "device": device,
