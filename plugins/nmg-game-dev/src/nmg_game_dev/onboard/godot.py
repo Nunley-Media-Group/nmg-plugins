@@ -60,6 +60,14 @@ DRIFT_CHECKED: Final[dict[ConfigKey, str]] = {
 PLUGINS_KEY: Final[ConfigKey] = ("editor_plugins", "enabled")
 """Compared by membership: the consumer may enable other editor plugins beside nmg_game_dev."""
 
+AUTOLOAD_SCRIPTS: Final[dict[ConfigKey, str]] = {
+    ("autoload", "NmgAssets"): f"{ADDON_REL}/nmg_assets.gd",
+    ("autoload", "NmgLaunch"): f"{ADDON_REL}/nmg_launch.gd",
+}
+"""Framework autoload keys mapped to their script path relative to the Godot project directory."""
+
+_UID_VALUE = re.compile(r"^uid://[^\s]+$")
+
 _KEY_ENTER: Final = 4194309
 _KEY_KP_ENTER: Final = 4194310
 _KEY_SPACE: Final = 32
@@ -200,6 +208,34 @@ def _names(keys: list[ConfigKey]) -> str:
     return ", ".join(f"[{section}] {key}" if section else key for section, key in keys)
 
 
+def _read_script_uid(game_dir: Path, script_rel: str) -> str | None:
+    """Return the trimmed ``uid://`` value from ``<game>/<script>.uid``, or ``None``."""
+    sidecar = game_dir / f"{script_rel}.uid"
+    try:
+        text = sidecar.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return text if _UID_VALUE.match(text) else None
+
+
+def _autoload_matches(key: ConfigKey, raw_value: str, game_dir: Path) -> bool:
+    """Return True when ``raw_value`` is ``*res://<script>`` or ``*uid://<sidecar uid>`` (#328)."""
+    try:
+        decoded = json.loads(raw_value)
+    except (json.JSONDecodeError, TypeError):
+        return False
+    if not isinstance(decoded, str) or not decoded.startswith("*"):
+        return False
+    target = decoded[1:]
+    script_rel = AUTOLOAD_SCRIPTS[key]
+    if target == f"res://{script_rel}":
+        return True
+    if target.startswith("uid://"):
+        expected_uid = _read_script_uid(game_dir, script_rel)
+        return expected_uid is not None and target == expected_uid
+    return False
+
+
 def ensure_godot_project(name: str, path: Path, project_name: str, *, refresh: bool) -> StepResult:
     """Create, complete, verify, or (with ``refresh``) repair ``project.godot`` at ``path``."""
     rel = f"{path.parent.name}/{path.name}"
@@ -210,9 +246,17 @@ def ensure_godot_project(name: str, path: Path, project_name: str, *, refresh: b
     text = path.read_text(encoding="utf-8")
     updated, added, drifted = ensure_keys(text, required_keys(project_name))
     drifted = [key for key in drifted if key in DRIFT_CHECKED]
-    current_plugins = parse_config(updated).get(PLUGINS_KEY, "")
+    parsed = parse_config(updated)
+    current_plugins = parsed.get(PLUGINS_KEY, "")
     if PLUGINS_KEY in drifted and PLUGIN_CFG_RES in (_plugin_list(current_plugins) or []):
         drifted.remove(PLUGINS_KEY)  # nmg_game_dev is enabled alongside other plugins
+    drifted = [
+        key
+        for key in drifted
+        if not (
+            key in AUTOLOAD_SCRIPTS and _autoload_matches(key, parsed.get(key, ""), path.parent)
+        )
+    ]
     if drifted and refresh:
         wanted = {key: DRIFT_CHECKED[key] for key in drifted}
         if PLUGINS_KEY in wanted:
