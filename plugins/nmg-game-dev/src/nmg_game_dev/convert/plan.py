@@ -3,10 +3,13 @@
 ``discover(root)`` reads the consumer and returns a ``ConversionPlan``. It never writes.
 
 - **Assets:** every ``Content/<Category>/<Name>/Mobile/nmg-asset.json``. The asset class is the
-  sidecar's ``class``. The Blender source is the single ``SourceArt/**/<Name>.blend``, compared
-  case-insensitively. None gives the item the problem ``convert.source_missing``; several give
-  ``convert.source_ambiguous``. An unreadable sidecar gives ``convert.sidecar_invalid``. A problem
-  fails only that item.
+  sidecar's ``class``. Source candidates are every ``SourceArt/**/<Name>.blend`` and
+  ``SourceArt/**/<Name>_rigged.blend``, compared case-insensitively. When ``list_collections`` is
+  supplied, planning keeps the candidates that contain a collection named ``<Name>``: exactly one
+  becomes the source; none gives ``convert.source_collection_missing`` (naming every checked
+  candidate); several give ``convert.source_ambiguous``. No candidates gives
+  ``convert.source_missing`` without reading any ``.blend``. An unreadable sidecar gives
+  ``convert.sidecar_invalid``. A problem fails only that item.
 - **Audio:** ``SourceArt/Audio/SFX/*.wav`` (no loop) and ``SourceArt/Audio/Music/*.wav`` (loop).
 - **Scaffolds:** backlog entries of type region, mission, or system whose status is ``scaffolded``,
   plus any ``planned`` Audio system entry (asset name ``Audio`` with no ``template``, or
@@ -20,6 +23,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
@@ -27,6 +31,9 @@ from typing import Final
 from nmg_game_dev.design.model import Entry
 from nmg_game_dev.design.scaffold import is_audio_system
 from nmg_game_dev.pipeline.errors import PipelineError
+
+ListCollections = Callable[[Path], Collection[str]]
+"""Return the collection names inside a ``.blend`` file (read-only)."""
 
 CONTENT: Final = "Content"
 SOURCE_ART: Final = "SourceArt"
@@ -125,25 +132,57 @@ def _blend_sources(root: Path) -> list[Path]:
     )
 
 
+def _candidate_sources(name: str, blends: list[Path]) -> list[Path]:
+    lowered = name.lower()
+    accepted = (lowered, f"{lowered}_rigged")
+    return [path for path in blends if path.stem.lower() in accepted]
+
+
 def _find_source(
-    root: Path, name: str, blends: list[Path]
+    root: Path,
+    name: str,
+    blends: list[Path],
+    *,
+    list_collections: ListCollections | None = None,
 ) -> tuple[Path | None, PipelineError | None]:
-    matches = [path for path in blends if path.stem.lower() == name.lower()]
-    if len(matches) == 1:
-        return matches[0], None
-    if not matches:
+    candidates = _candidate_sources(name, blends)
+    if not candidates:
         return None, convert_error(
             "convert.source_missing",
-            f"No SourceArt/**/{name}.blend was found for the asset {name}.",
-            f"Add the asset's Blender source as SourceArt/<folder>/{name}.blend, then rerun "
+            f"No SourceArt/**/{name}.blend or SourceArt/**/{name}_rigged.blend was found for the "
+            f"asset {name}.",
+            f"Add the asset's Blender source as SourceArt/<folder>/{name}.blend or "
+            f"SourceArt/<folder>/{name}_rigged.blend, then rerun /convert-to-godot.",
+        )
+    if list_collections is None:
+        if len(candidates) == 1:
+            return candidates[0], None
+        found = ", ".join(_rel(root, path) for path in candidates)
+        return None, convert_error(
+            "convert.source_ambiguous",
+            f"Several Blender sources match the asset {name}: {found}.",
+            f"Keep exactly one SourceArt/**/{name}.blend or {name}_rigged.blend containing the "
+            f"'{name}' collection (names are compared case-insensitively), then rerun "
             "/convert-to-godot.",
         )
-    found = ", ".join(_rel(root, path) for path in matches)
+    with_collection = [path for path in candidates if name in list_collections(path)]
+    if len(with_collection) == 1:
+        return with_collection[0], None
+    if not with_collection:
+        checked = ", ".join(_rel(root, path) for path in candidates)
+        return None, convert_error(
+            "convert.source_collection_missing",
+            f"None of the candidate Blender sources for {name} contains a '{name}' collection. "
+            f"Checked: {checked}.",
+            f"Add or rename the asset collection to '{name}' in its source .blend (or remove "
+            "stale files), then rerun /convert-to-godot.",
+        )
+    found = ", ".join(_rel(root, path) for path in with_collection)
     return None, convert_error(
         "convert.source_ambiguous",
-        f"Several Blender sources match the asset {name}: {found}.",
-        f"Keep exactly one SourceArt/**/{name}.blend (names are compared case-insensitively), "
-        "then rerun /convert-to-godot.",
+        f"Several Blender sources contain a '{name}' collection for the asset {name}: {found}.",
+        f"Keep exactly one candidate containing the '{name}' collection, then rerun "
+        "/convert-to-godot.",
     )
 
 
@@ -164,11 +203,20 @@ def _asset_class(sidecar: Path) -> tuple[str, PipelineError | None]:
     )
 
 
-def _assets(root: Path) -> list[AssetItem]:
+def _assets(root: Path, *, list_collections: ListCollections | None = None) -> list[AssetItem]:
     content = root / CONTENT
     if not content.is_dir():
         return []
     blends = _blend_sources(root)
+    cached: dict[Path, frozenset[str]] = {}
+
+    def lookup(path: Path) -> frozenset[str]:
+        if path not in cached:
+            assert list_collections is not None
+            cached[path] = frozenset(list_collections(path))
+        return cached[path]
+
+    reader = lookup if list_collections is not None else None
     items: list[AssetItem] = []
     for sidecar in sorted(content.glob(f"*/*/Mobile/{SIDECAR}")):
         folder = sidecar.parent.parent
@@ -176,7 +224,7 @@ def _assets(root: Path) -> list[AssetItem]:
         asset_class, problem = _asset_class(sidecar)
         source: Path | None = None
         if problem is None:
-            source, problem = _find_source(root, name, blends)
+            source, problem = _find_source(root, name, blends, list_collections=reader)
         items.append(AssetItem(category, name, asset_class, source, problem))
     return items
 
@@ -263,9 +311,9 @@ def _deletions(root: Path) -> list[str]:
     return found
 
 
-def discover(root: Path) -> ConversionPlan:
+def discover(root: Path, *, list_collections: ListCollections | None = None) -> ConversionPlan:
     """Read ``root`` and return its conversion plan without writing anything."""
-    assets = _assets(root)
+    assets = _assets(root, list_collections=list_collections)
     return ConversionPlan(
         assets=assets,
         audio=_audio(root),

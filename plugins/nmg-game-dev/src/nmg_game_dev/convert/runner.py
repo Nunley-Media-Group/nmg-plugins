@@ -45,6 +45,7 @@ from nmg_game_dev.convert.plan import (
     AudioItem,
     ConversionPlan,
     Item,
+    ListCollections,
     ScaffoldItem,
     convert_error,
     discover,
@@ -200,6 +201,51 @@ def default_refresh_audio_tables(root: Path) -> list[str]:
     from nmg_game_dev.audio.tables import refresh_tables
 
     return refresh_tables(root)
+
+
+_COLLECTIONS_PREFIX: Final = "NMG_COLLECTIONS "
+_COLLECTIONS_TIMEOUT_S: Final = 60.0
+_LIST_COLLECTIONS_EXPR: Final = (
+    "import bpy, json; print('NMG_COLLECTIONS ' + json.dumps(sorted(bpy.data.collections.keys())))"
+)
+
+
+def default_list_collections(blend: Path) -> frozenset[str]:
+    """Return the collection names inside ``blend`` using headless Blender (read-only)."""
+    import subprocess
+
+    from nmg_game_dev.pipeline.blender_proc import resolve_blender
+
+    blender = resolve_blender()
+    command = [
+        str(blender),
+        "--background",
+        "--factory-startup",
+        str(blend),
+        "--python-expr",
+        _LIST_COLLECTIONS_EXPR,
+    ]
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=_COLLECTIONS_TIMEOUT_S,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return frozenset()
+    if completed.returncode != 0:
+        return frozenset()
+    for line in completed.stdout.splitlines():
+        if line.startswith(_COLLECTIONS_PREFIX):
+            try:
+                parsed: object = json.loads(line[len(_COLLECTIONS_PREFIX) :])
+            except json.JSONDecodeError:
+                return frozenset()
+            if isinstance(parsed, list):
+                return frozenset(name for name in parsed if isinstance(name, str))
+    return frozenset()
 
 
 def default_preflight() -> object:
@@ -441,6 +487,7 @@ def run_convert(
     scaffold: Scaffold = default_scaffold,
     refresh_audio_tables: RefreshAudioTables = default_refresh_audio_tables,
     preflight: Preflight = default_preflight,
+    list_collections: ListCollections = default_list_collections,
     out: TextIO | None = None,
 ) -> ConvertResult:
     """Convert the Unreal consumer at ``root`` to Godot and return what happened.
@@ -453,7 +500,7 @@ def run_convert(
     state = load_state(root)
     _guard(root, git, resume=state is not None)
     preflight()
-    plan = _resumed_plan(discover(root), state)
+    plan = _resumed_plan(discover(root, list_collections=list_collections), state)
     done = set() if state is None else set(state.done)
     pending = [item for item in plan.items if item.key not in done]
     result = ConvertResult(plan=plan, dry_run=dry_run)

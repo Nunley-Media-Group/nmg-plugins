@@ -25,7 +25,7 @@ argument error.
 
 | Item | Found as | Converted to |
 |------|----------|--------------|
-| `asset:<Category>/<Name>` | every `Content/<Category>/<Name>/Mobile/nmg-asset.json`; the asset class is its `class` | a full finalize of the single `SourceArt/**/<Name>.blend` (names compared case-insensitively), collection `<Name>`, into `game/assets/<Category>/<Name>/{Desktop,Mobile}/`, resolving `nmg-budgets.json` and `<Name>.material-variants.json` through the same finalize request builder as `/finalize-asset` |
+| `asset:<Category>/<Name>` | every `Content/<Category>/<Name>/Mobile/nmg-asset.json`; the asset class is its `class` | a full finalize of the single candidate `SourceArt/**/<Name>.blend` or `SourceArt/**/<Name>_rigged.blend` (names compared case-insensitively) that contains the `<Name>` collection, into `game/assets/<Category>/<Name>/{Desktop,Mobile}/`, resolving `nmg-budgets.json` and `<Name>.material-variants.json` through the same finalize request builder as `/finalize-asset` |
 | `audio:SFX/<Name>` | `SourceArt/Audio/SFX/<Name>.wav` | `game/assets/Audio/<Name>.wav`, imported as `AudioStreamWAV` |
 | `audio:Music/<Name>` | `SourceArt/Audio/Music/<Name>.wav` | `game/assets/Audio/<Name>.ogg` (ffmpeg), imported as a looping `AudioStreamOggVorbis` |
 | `scaffold:<type>/<Name>` | backlog entries of type region, mission, or system with status `scaffolded`, plus any `planned` Audio system entry (named `Audio` with no `template`, or with `template: audio`) | the Godot files `/design` scaffolds: `game/levels/`, `game/missions/`, `game/systems/` (for an Audio system, an `NmgAudio` component and `audio_table.tres`) |
@@ -92,8 +92,9 @@ sound an interrupted run already imported is checked again and counted as done r
 |------|---------|-------------|
 | `convert.not_unreal` | No `.uproject` at the project root | Run from the Unreal project root or pass `--project` |
 | `convert.dirty_worktree` | Uncommitted changes, or not a git repository | Commit or stash, then rerun |
-| `convert.source_missing` | No `SourceArt/**/<Name>.blend` for the asset | Add the Blender source, then rerun |
-| `convert.source_ambiguous` | Several sources match the asset's name | Keep exactly one, then rerun |
+| `convert.source_missing` | No `SourceArt/**/<Name>.blend` or `SourceArt/**/<Name>_rigged.blend` for the asset | Add the Blender source as `<Name>.blend` or `<Name>_rigged.blend`, then rerun |
+| `convert.source_collection_missing` | Candidate `.blend` files exist, but none contains a collection named `<Name>` | Add or rename the collection to `<Name>` (or remove stale files), then rerun |
+| `convert.source_ambiguous` | Several candidate `.blend` files contain the `<Name>` collection | Keep exactly one candidate containing the `<Name>` collection, then rerun |
 | `convert.sidecar_invalid` | The asset's `Mobile/nmg-asset.json` is unreadable | Restore it from git, then rerun |
 | `convert.backlog_invalid` | `docs/design/backlog.json` is unreadable | Run `/design sync`, then rerun |
 | `convert.scaffold_not_run` | The scaffold produced no line for an entry | Run `/design sync`, then rerun |
