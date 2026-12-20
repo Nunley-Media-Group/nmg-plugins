@@ -61,10 +61,12 @@ The full reference is `docs/skills/convert-to-godot.md`.
 - `convert.dirty_worktree` → commit or stash the uncommitted changes, then rerun. Nothing was written.
 - `godot.not_found` → install Godot 4 or set `GODOT_BIN`. Nothing was written.
 - `finalize.blender_not_found` → install Blender or set `BLENDER_APP`. Nothing was written.
-- `convert.source_missing` → the asset has no `SourceArt/**/<Name>.blend`. Add its Blender source,
-  then rerun.
-- `convert.source_ambiguous` → several `SourceArt/**/<Name>.blend` files match (names are compared
-  case-insensitively). Keep exactly one, then rerun.
+- `convert.source_missing` → the asset has no `SourceArt/**/<Name>.blend` or
+  `SourceArt/**/<Name>_rigged.blend`. Add its Blender source, then rerun.
+- `convert.source_collection_missing` → candidate `.blend` files exist, but none contains a
+  collection named `<Name>`. Add or rename the collection (or remove stale files), then rerun.
+- `convert.source_ambiguous` → several candidate `.blend` files contain the `<Name>` collection
+  (names are compared case-insensitively). Keep exactly one, then rerun.
 - `convert.sidecar_invalid` → restore the asset's `Mobile/nmg-asset.json` from git, then rerun.
 - `audio.ffmpeg_not_found` → install ffmpeg or set `FFMPEG_BIN`, then rerun to import the music.
 - `onboard.*` → follow the onboarding remediation (see `/onboard-consumer`), then rerun.
