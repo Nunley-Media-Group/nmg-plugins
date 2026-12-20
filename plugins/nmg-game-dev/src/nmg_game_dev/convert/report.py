@@ -1,8 +1,9 @@
 """The conversion report: ``godot-conversion-report.md`` at the consumer root (#249 FR11, AC12).
 
-Sections, in order: Converted (every item done so far, including earlier runs), Failed (item, code,
-remediation), Manual port (path, reason), and Deletions (the removed paths, "failed: <error>"
-when removing them failed, or "kept: N item(s) failed").
+Sections, in order: Converted (every item done so far, including earlier runs), Refreshed audio
+tables (omitted when none were rewritten), Failed (item, code, remediation), Manual port (path,
+reason), and Deletions (the removed paths, "failed: <error>" when removing them failed, or
+"kept: N item(s) failed").
 """
 
 from __future__ import annotations
@@ -39,10 +40,14 @@ def render_report(
     *,
     deleted: bool,
     deletion_error: str | None = None,
+    refreshed_tables: Sequence[str] = (),
 ) -> str:
     """Return the report text."""
     lines = ["# Godot conversion report", "", "## Converted", ""]
     lines.extend([f"- `{key}`" for key in converted] or ["None."])
+    if refreshed_tables:
+        lines.extend(["", "## Refreshed audio tables", ""])
+        lines.extend(f"- `{table}`" for table in refreshed_tables)
     lines.extend(["", "## Failed", ""])
     if failures:
         lines.extend(["| Item | Code | Remediation |", "|------|------|-------------|"])

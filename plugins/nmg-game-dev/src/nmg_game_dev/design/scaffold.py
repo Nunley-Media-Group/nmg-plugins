@@ -15,9 +15,10 @@ Targets:
   Otherwise it gets a 200 m ground: a ``PlaneMesh`` on a ``StaticBody3D`` with a ``BoxShape3D``.
 - mission: ``NmgMissionDefinition`` resource ``game/missions/<Name>.tres``.
 - system: component script ``game/systems/<Name>/<snake_name>.gd`` (``<Name>Component``). With
-  ``template: audio`` the script extends ``NmgAudio`` and loads its name table, and
+  ``template: audio`` or when the entry's asset name is ``Audio`` and it has no ``template``
+  field, the script extends ``NmgAudio`` and loads its name table, and
   ``game/systems/<Name>/audio_table.tres`` (an ``NmgAudioTable`` rendered from the imported sounds
-  and the backlog's region music) is written beside it (#237).
+  and the backlog's region music) is written beside it (#237, #313).
 
 An existing file is reported ``unchanged`` and is still marked ``scaffolded``. A region whose
 ``terrain`` names no terrain entry is a ``design.unknown_reference`` item; an entry whose asset name
@@ -35,6 +36,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
+from nmg_game_dev.audio.errors import AudioError
 from nmg_game_dev.audio.tables import TABLE_NAME, render_table
 from nmg_game_dev.godot.project import PROJECT_FILE, godot_string
 from nmg_game_dev.pipeline.errors import PipelineError
@@ -51,6 +53,7 @@ GAME_DIR: Final = "game"
 MISSION_SCRIPT: Final = "res://addons/nmg_game_dev/nmg_mission_definition.gd"
 VARIANT_SCENE_SCRIPT: Final = "res://addons/nmg_game_dev/nmg_variant_scene.gd"
 GROUND_SIZE_M: Final = 200
+AUDIO_SYSTEM_NAME: Final = "Audio"
 
 
 @dataclass(frozen=True)
@@ -66,6 +69,7 @@ class ScaffoldLine:
     asset_name: str
     detail: str
     code: str = SCAFFOLD_FAILED
+    remediation: str | None = None
 
     def text(self) -> str:
         """Return the report line the command prints."""
@@ -108,11 +112,13 @@ def run_scaffold(
     report: ScaffoldReport,
     *,
     statuses: Collection[str] | None = None,
+    include_planned_audio: bool = False,
 ) -> None:
     """Scaffold every non-orphaned region, mission, and system entry under ``root``.
 
     ``statuses`` limits the run to entries whose backlog status is in it (conversion passes
-    ``{"scaffolded"}``); entries outside it produce no line. Raises ``FileNotFoundError`` when the
+    ``{"scaffolded"}``); entries outside it produce no line unless ``include_planned_audio`` is
+    True and the entry is a ``planned`` Audio system (#313). Raises ``FileNotFoundError`` when the
     backlog is missing, ``ValueError`` when it is unreadable, and ``PipelineError``
     (``design.godot_project_missing``) when ``game/project.godot`` is missing.
     """
@@ -136,7 +142,13 @@ def run_scaffold(
         for entry in entries:
             if entry.type not in SCAFFOLD_TYPES:
                 continue
-            if statuses is not None and entry.status not in statuses:
+            if (
+                statuses is not None
+                and entry.status not in statuses
+                and not (
+                    include_planned_audio and entry.status == "planned" and is_audio_system(entry)
+                )
+            ):
                 continue
             if entry.status == "orphaned":
                 report.lines.append(
@@ -174,7 +186,7 @@ def run_scaffold(
                     "created" if created else "unchanged", entry.type, entry.asset_name, shown
                 )
             )
-            if _is_audio_system(entry):
+            if is_audio_system(entry):
                 _scaffold_audio_table(root, game, entry, report)
     finally:
         if marked:
@@ -196,15 +208,25 @@ def audio_table_path(entry: Entry) -> Path:
     return Path("systems") / entry.asset_name / TABLE_NAME
 
 
-def _is_audio_system(entry: Entry) -> bool:
-    return entry.type == "system" and entry.fields.get("template") == AUDIO_TEMPLATE
+def is_audio_system(entry: Entry) -> bool:
+    """Return True for a system entry with ``template: audio`` or named ``Audio`` (#237, #313)."""
+    if entry.type != "system":
+        return False
+    template = entry.fields.get("template")
+    if template == AUDIO_TEMPLATE:
+        return True
+    return template is None and entry.asset_name == AUDIO_SYSTEM_NAME
 
 
 def _scaffold_audio_table(root: Path, game: Path, entry: Entry, report: ScaffoldReport) -> None:
     """Write the Audio component's name table beside its script, as a line of its own (#237)."""
     shown = f"{GAME_DIR}/{audio_table_path(entry).as_posix()}"
+    table = game / audio_table_path(entry)
     try:
-        created = _write_new(game / audio_table_path(entry), render_table(root))
+        created = False if table.exists() else _write_new(table, render_table(root))
+    except AudioError as error:
+        _record_failure(report, entry, error.message, error.code, error.remediation)
+        return
     except OSError as error:
         _record_failure(report, entry, f"{shown}: {error}")
         return
@@ -244,7 +266,7 @@ def _render(
         return region_scene(entry.asset_name, scene)
     if entry.type == "mission":
         return mission_resource(entry, names)
-    if _is_audio_system(entry):
+    if is_audio_system(entry):
         return audio_system_script(entry)
     return system_script(entry)
 
@@ -348,10 +370,10 @@ def system_script(entry: Entry) -> str:
 
 
 def audio_system_script(entry: Entry) -> str:
-    """Return the NmgAudio component script for a system entry with ``template: audio`` (#237 FR7).
+    """Return the NmgAudio component script for an Audio system entry (#237 FR7, #313).
 
     The script loads the component's name table in ``_init``, so sounds that ``import_audio``
-    adds reach the component through the table with no edit to this file.
+    or conversion add reach the component through the table with no edit to this file.
     """
     return (
         f"## The {entry.name} system: plays sounds and music by name.\n"
@@ -391,7 +413,13 @@ def _terrains(entries: list[Entry]) -> dict[str, Terrain]:
 
 
 def _record_failure(
-    report: ScaffoldReport, entry: Entry, detail: str, code: str = SCAFFOLD_FAILED
+    report: ScaffoldReport,
+    entry: Entry,
+    detail: str,
+    code: str = SCAFFOLD_FAILED,
+    remediation: str | None = None,
 ) -> None:
     report.failed = True
-    report.lines.append(ScaffoldLine("error", entry.type, entry.asset_name, detail, code))
+    report.lines.append(
+        ScaffoldLine("error", entry.type, entry.asset_name, detail, code, remediation)
+    )

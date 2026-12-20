@@ -8,7 +8,9 @@
   ``convert.source_ambiguous``. An unreadable sidecar gives ``convert.sidecar_invalid``. A problem
   fails only that item.
 - **Audio:** ``SourceArt/Audio/SFX/*.wav`` (no loop) and ``SourceArt/Audio/Music/*.wav`` (loop).
-- **Scaffolds:** backlog entries of type region, mission, or system whose status is ``scaffolded``.
+- **Scaffolds:** backlog entries of type region, mission, or system whose status is ``scaffolded``,
+  plus any ``planned`` Audio system entry (asset name ``Audio`` with no ``template``, or
+  ``template: audio``).
 - **Manual port:** every file under ``Source/``, every ``Content/**/*.umap``, and every
   ``Content/**/*.uasset`` outside a finalized ``Content/<Category>/<Name>/`` folder.
 - **Deletions:** ``Content/``, ``Source/``, ``Config/``, ``Plugins/``, each ``*.uproject``, and
@@ -22,6 +24,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
+from nmg_game_dev.design.model import Entry
+from nmg_game_dev.design.scaffold import is_audio_system
 from nmg_game_dev.pipeline.errors import PipelineError
 
 CONTENT: Final = "Content"
@@ -189,6 +193,20 @@ def _audio(root: Path) -> list[AudioItem]:
     return items
 
 
+def _is_planned_audio_system(entry: dict[str, object]) -> bool:
+    fields = entry.get("fields")
+    return is_audio_system(
+        Entry(
+            type=str(entry.get("type", "")),
+            name=str(entry.get("name", "")),
+            asset_name=str(entry.get("asset_name", "")),
+            source=str(entry.get("source", "")),
+            fields=fields if isinstance(fields, dict) else {},
+            status=str(entry.get("status", "")),
+        )
+    )
+
+
 def _scaffolds(root: Path) -> list[ScaffoldItem]:
     path = root / BACKLOG
     if not path.is_file():
@@ -206,8 +224,12 @@ def _scaffolds(root: Path) -> list[ScaffoldItem]:
     for entry in entries if isinstance(entries, list) else []:
         if not isinstance(entry, dict):
             continue
-        if entry.get("type") in SCAFFOLD_TYPES and entry.get("status") == "scaffolded":
-            items.append(ScaffoldItem(str(entry["type"]), str(entry.get("asset_name", ""))))
+        entry_type = entry.get("type")
+        status = entry.get("status")
+        if entry_type not in SCAFFOLD_TYPES:
+            continue
+        if status == "scaffolded" or (status == "planned" and _is_planned_audio_system(entry)):
+            items.append(ScaffoldItem(str(entry_type), str(entry.get("asset_name", ""))))
     return sorted(items, key=lambda item: (item.entry_type, item.name))
 
 
