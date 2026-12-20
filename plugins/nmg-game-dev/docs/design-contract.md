@@ -38,7 +38,7 @@ Wooden crate by the harbor gate. Free text.
 | `depends_on` | no | all | List of other entries' `name` values. |
 | `region` | no | `mission` | The `name` of a `region` entry. |
 | `terrain` | no | `region` | The `name` of an `environment` entry whose `asset_class` is `terrain`. The region's ground is that terrain's scene, loaded for each platform's variant (section 8). |
-| `template` | no | `system` | Only `audio`. An `audio` system scaffolds an `NmgAudio` component and its name table (section 8). Any other value is `design.invalid_field`. |
+| `template` | no | `system` | Only `audio`. An `audio` system — or a system named `Audio` with no `template` field — scaffolds an `NmgAudio` component and its name table (section 8). Any other explicit value is `design.invalid_field`. |
 | `music` | no | `region` | A non-empty string: the name of an imported sound. The region's scene plays it while it is current (section 8). Any other value is `design.invalid_field`. |
 
 The types `character`, `vehicle`, `prop`, and `environment` are asset types. Finalize turns them
@@ -198,7 +198,7 @@ a file path and a class name.
 | `region` | `game/levels/<Name>/<Name>.tscn` | A `Node3D` root with a `Marker3D` named `PlayerSpawn`, a `DirectionalLight3D`, a `WorldEnvironment` with an `Environment` sub-resource, and a ground: a flat plane, or the terrain scene described below. |
 | `mission` | `game/missions/<Name>.tres` | An `NmgMissionDefinition` resource (the add-on's `res://addons/nmg_game_dev/nmg_mission_definition.gd`) with `mission_name`, `act`, `region`, `depends_on` (`Array[StringName]`), and `design_doc_path` from the entry. `act` is 0 when it is absent. `region` and `depends_on` hold asset names. |
 | `system` | `game/systems/<Name>/<snake_name>.gd` | A component script: `class_name <Name>Component` and `extends Node`, where `<snake_name>` is the snake_case form of `<Name>`. |
-| `system` with `template: audio` | `game/systems/<Name>/<snake_name>.gd` and `game/systems/<Name>/audio_table.tres` | A component script: `class_name <Name>Component` and `extends NmgAudio`, whose `_init` loads `res://systems/<Name>/audio_table.tres` into `table`. The table is an `NmgAudioTable` resource with `sounds`, each file under `game/assets/Audio/` keyed by its file stem to its `res://` path, and `themes`, each region's `music` field keyed by the region's asset name. `python -m nmg_game_dev.audio refresh` and every successful `import_audio` rewrite the table; scaffold never overwrites either file once it exists. |
+| `system` named `Audio` (no `template`), or `system` with `template: audio` | `game/systems/<Name>/<snake_name>.gd` and `game/systems/<Name>/audio_table.tres` | A component script: `class_name <Name>Component` and `extends NmgAudio`, whose `_init` loads `res://systems/<Name>/audio_table.tres` into `table`. The table is an `NmgAudioTable` resource with `sounds`, each file under `game/assets/Audio/` keyed by its file stem to its `res://` path, and `themes`, each region's `music` field keyed by the region's asset name. `python -m nmg_game_dev.audio refresh`, every successful `import_audio`, and `/convert-to-godot` (after importing audio and scaffolding) rewrite the table; scaffold never overwrites either file once it exists. |
 
 A region with a `terrain` field, once that terrain is finalized (its
 `res://assets/<Category>/<Name>/Desktop/<Name>.tscn` exists), gets an `NmgVariantScene` node (the
@@ -236,7 +236,7 @@ Sync reports every error it finds. A sync error exits 1 and leaves the backlog u
 | `design.dir_missing` | `docs/design/` does not exist. Sync exits 1. |
 | `design.scaffold_failed` | Writing the file for one scaffold item failed. The item keeps its status, the other items still run, and scaffold exits 1. |
 | `design.godot_project_missing` | Scaffold found no `game/project.godot`. Nothing is written, and scaffold exits 1. Run `/onboard-consumer` first. |
-| `audio.duplicate_sound` | Scaffold was rendering an Audio system's name table, and two files under `game/assets/Audio/` share a sound name (for example `Theme.wav` and `Theme.ogg`). Scaffold stops and exits 1 with the error naming both files. That table is not written, and items scaffolded before it keep their files. Keep one file per sound name, then run scaffold again. |
+| `audio.duplicate_sound` | Scaffold was rendering an Audio system's name table, and two files under `game/assets/Audio/` share a sound name (for example `Theme.wav` and `Theme.ogg`). Scaffold records the error naming both files, leaves that table unwritten, continues with the remaining entries, and exits 1. Keep one file per sound name, then run scaffold again. |
 | `design.backlog_update_failed` | Warning only. Finalize could not update the backlog after a successful job. The job still succeeds, and the warning is in its result. Sync and scaffold never raise it. |
 
 ## 10. Finalize fallback

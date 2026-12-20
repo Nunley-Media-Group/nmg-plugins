@@ -73,8 +73,8 @@ error <code> <source>: <field> — <message>
 | `region` | `game/levels/<Name>/<Name>.tscn` | `Marker3D` `PlayerSpawn`, `DirectionalLight3D`, `WorldEnvironment`, and a 200 m ground plane, or an `NmgVariantScene` that loads the platform's variant of the finalized terrain scene the region's `terrain` names |
 | `mission` | `game/missions/<Name>.tres` | An `NmgMissionDefinition` resource with `mission_name`, `act`, `region`, `depends_on`, and `design_doc_path` |
 | `system` | `game/systems/<Name>/<snake_name>.gd` | A component script, `class_name <Name>Component` / `extends Node` |
-| `system` with `template: audio` | `game/systems/<Name>/<snake_name>.gd` | An Audio component script, `class_name <Name>Component` / `extends NmgAudio`, that loads the name table below in `_init` (#237) |
-| `system` with `template: audio` | `game/systems/<Name>/audio_table.tres` | The `NmgAudioTable` name table: each imported sound under `game/assets/Audio/` by its file stem, and each region's `music` theme. `import_audio` and `python -m nmg_game_dev.audio refresh` keep it current |
+| `system` named `Audio` (no `template`), or `system` with `template: audio` | `game/systems/<Name>/<snake_name>.gd` | An Audio component script, `class_name <Name>Component` / `extends NmgAudio`, that loads the name table below in `_init` (#237, #313) |
+| `system` named `Audio` (no `template`), or `system` with `template: audio` | `game/systems/<Name>/audio_table.tres` | The `NmgAudioTable` name table: each imported sound under `game/assets/Audio/` by its file stem, and each region's `music` theme. `import_audio`, `python -m nmg_game_dev.audio refresh`, and `/convert-to-godot` (after importing audio and scaffolding) keep it current |
 
 `NmgMissionDefinition` is a `Resource` class from the `addons/nmg_game_dev` add-on that
 `/onboard-consumer` installs. Its fields are filled from the entry.

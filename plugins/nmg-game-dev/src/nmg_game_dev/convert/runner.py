@@ -11,9 +11,11 @@
    discovery already knows will fail) and ``PLAN delete <path>`` lines and return without
    writing.
 4. **Onboard**, then each item not already done: re-finalize each asset from its Blender source
-   into ``game/assets``, import each WAV, and re-scaffold the scaffolded backlog entries. A failure
-   is recorded with its ``PipelineError`` code and remediation; the other items still run. The
-   state file is written after each item succeeds.
+   into ``game/assets``, import each WAV, and scaffold the ``scaffolded`` backlog entries plus any
+   ``planned`` Audio system entry, then refresh every Audio component's name table. A failure is
+   recorded with its ``PipelineError`` code and remediation; the other items still run. The state
+   file is written after each item succeeds; the table refresh is idempotent and runs on every
+   resume without re-importing audio.
 5. **Hooks and settings:** remove every SessionStart hook whose command contains
    ``start-unreal-mcp.sh`` (dropping emptied groups) and every ``env`` key starting with ``UE_``
    from ``.claude/settings.json`` and ``.claude/settings.local.json``. A file that is not valid
@@ -68,6 +70,7 @@ class ScaffoldOutcome:
     name: str
     code: str | None = None
     message: str = ""
+    remediation: str | None = None
 
 
 Onboard = Callable[[Path], object]
@@ -77,7 +80,9 @@ Finalize = Callable[[AssetItem, Path], object]
 ImportWav = Callable[[Path, AudioItem], object]
 """Import a stored WAV into the Godot project of the given consumer root."""
 Scaffold = Callable[[Path], Sequence[ScaffoldOutcome]]
-"""Scaffold the ``scaffolded`` backlog entries of the given consumer root."""
+"""Scaffold the ``scaffolded`` backlog entries and any ``planned`` Audio system entry."""
+RefreshAudioTables = Callable[[Path], Sequence[str]]
+"""Refresh every ``NmgAudioTable`` under ``game/systems/``; returns rewritten relative paths."""
 Preflight = Callable[[], object]
 """Resolve Godot and Blender; raises ``PipelineError`` when either is missing."""
 
@@ -88,6 +93,7 @@ class ConvertResult:
 
     plan: ConversionPlan
     converted: list[str] = field(default_factory=list)
+    refreshed_tables: list[str] = field(default_factory=list)
     failures: list[Failure] = field(default_factory=list)
     deleted: bool = False
     dry_run: bool = False
@@ -101,6 +107,7 @@ class ConvertResult:
         return {
             "dry_run": self.dry_run,
             "converted": self.converted,
+            "refreshed_tables": self.refreshed_tables,
             "failed": [
                 {"item": f.item, "code": f.code, "message": f.message, "remediation": f.remediation}
                 for f in self.failures
@@ -167,20 +174,32 @@ def default_import_wav(root: Path, item: AudioItem) -> object:
     return import_wav(root, item.wav, item.name, item.loop, runner)
 
 
-def default_scaffold(root: Path) -> list[ScaffoldOutcome]:
-    from nmg_game_dev.design.scaffold import ScaffoldReport, run_scaffold
-
-    report = ScaffoldReport()
-    run_scaffold(root, report, statuses={"scaffolded"})
+def _scaffold_outcomes(report: Any) -> list[ScaffoldOutcome]:
     return [
         ScaffoldOutcome(
             line.entry_type,
             line.asset_name,
             line.code if line.status == "error" else None,
             line.detail,
+            line.remediation,
         )
         for line in report.lines
     ]
+
+
+def default_scaffold(root: Path) -> list[ScaffoldOutcome]:
+    from nmg_game_dev.design.scaffold import ScaffoldReport, run_scaffold
+
+    report = ScaffoldReport()
+    run_scaffold(root, report, statuses={"scaffolded"}, include_planned_audio=True)
+    return _scaffold_outcomes(report)
+
+
+def default_refresh_audio_tables(root: Path) -> list[str]:
+    """Refresh every ``NmgAudioTable`` under ``game/systems/`` using the shared table writer."""
+    from nmg_game_dev.audio.tables import refresh_tables
+
+    return refresh_tables(root)
 
 
 def default_preflight() -> object:
@@ -257,7 +276,13 @@ def _run_scaffolds(
         for item in pending:
             _record(result, _failure(item.key, error), out)
         return
-    by_key = {f"scaffold:{o.entry_type}/{o.name}": o for o in outcomes}
+    by_key: dict[str, ScaffoldOutcome] = {}
+    for entry in outcomes:
+        key = f"scaffold:{entry.entry_type}/{entry.name}"
+        existing = by_key.get(key)
+        if existing is not None and existing.code is not None and entry.code is None:
+            continue
+        by_key[key] = entry
     for item in pending:
         outcome = by_key.get(item.key)
         if outcome is None:
@@ -269,10 +294,28 @@ def _run_scaffolds(
             )
             _record(result, failure, out)
         elif outcome.code is not None:
-            remediation = SCAFFOLD_REMEDIATION.get(outcome.code, SCAFFOLD_DEFAULT_REMEDIATION)
+            remediation = outcome.remediation or SCAFFOLD_REMEDIATION.get(
+                outcome.code, SCAFFOLD_DEFAULT_REMEDIATION
+            )
             _record(result, Failure(item.key, outcome.code, outcome.message, remediation), out)
         else:
             _done(state, result, item.key, out)
+
+
+def _refresh_audio_tables(
+    root: Path,
+    refresh_audio_tables: RefreshAudioTables,
+    result: ConvertResult,
+    out: TextIO,
+) -> None:
+    try:
+        refreshed = list(refresh_audio_tables(root))
+    except Exception as error:  # noqa: BLE001 -- table refresh failure is recorded as a report row
+        _record(result, _failure("audio:tables", error), out)
+        return
+    result.refreshed_tables.extend(refreshed)
+    for table in refreshed:
+        print(f"refreshed {table}", file=out)
 
 
 def _record(result: ConvertResult, failure: Failure, out: TextIO) -> None:
@@ -396,6 +439,7 @@ def run_convert(
     finalize: Finalize = default_finalize,
     import_wav: ImportWav = default_import_wav,
     scaffold: Scaffold = default_scaffold,
+    refresh_audio_tables: RefreshAudioTables = default_refresh_audio_tables,
     preflight: Preflight = default_preflight,
     out: TextIO | None = None,
 ) -> ConvertResult:
@@ -449,6 +493,7 @@ def run_convert(
         scaffolds = [item for item in pending if isinstance(item, ScaffoldItem)]
         if scaffolds:
             _run_scaffolds(root, scaffolds, scaffold, state, result, stream)
+        _refresh_audio_tables(root, refresh_audio_tables, result, stream)
 
     for rel in SETTINGS_FILES:
         try:
@@ -480,6 +525,7 @@ def run_convert(
             plan.deletions,
             deleted=result.deleted,
             deletion_error=deletion_error,
+            refreshed_tables=result.refreshed_tables,
         ),
     )
     print(f"report {result.report.name}", file=stream)
