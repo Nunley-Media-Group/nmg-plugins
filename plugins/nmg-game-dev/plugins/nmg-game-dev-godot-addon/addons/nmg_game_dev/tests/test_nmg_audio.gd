@@ -1,8 +1,8 @@
 extends "res://addons/nmg_game_dev/tests/nmg_test_case.gd"
-## NmgAudio (#237, #323, #324, #325): public surface, missing-sound single warning, music repeat/
-## crossfade/loop/stinger duck, volumes persistence, region music, timed crossfade, Master/Music/
-## SFX bus routing, node-following sfx, caller-owned looping players, stream_for, current_music,
-## stop_all, and exit cleanup.
+## NmgAudio (#237, #323, #324, #325, #326): public surface, missing-sound single warning, music
+## repeat/crossfade/loop/stinger duck, volumes persistence, region music and set_region, timed
+## crossfade, Master/Music/SFX bus routing, node-following sfx, caller-owned looping players,
+## stream_for, current_music, stop_all, and exit cleanup.
 
 const NmgAudioScript: GDScript = preload("res://addons/nmg_game_dev/audio/nmg_audio.gd")
 const NmgAudioTableScript: GDScript = preload("res://addons/nmg_game_dev/audio/nmg_audio_table.gd")
@@ -23,6 +23,7 @@ const METHODS: PackedStringArray = [
 	"music",
 	"stinger",
 	"region_music",
+	"set_region",
 	"set_volumes",
 	"stop_all",
 ]
@@ -993,5 +994,152 @@ func test_stop_all_is_safe_before_ready_when_idle_and_repeated() -> void:
 	audio.stop_all()
 	audio.stop_all()
 	check_eq(audio.current_music(), &"", "idle repeated stop_all leaves current_music empty")
+	await _discard(audio)
+	_restore_buses(saved_buses)
+
+
+func test_set_region_plays_theme_without_matching_scene_name() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	var theme_path: String = _save_wav("SetRegionForest")
+	var table: Resource = _table({"ForestTheme": theme_path}, {"Forest": "ForestTheme"})
+	var audio: Node = await _add(_audio(table))
+	var scene: Node = Node.new()
+	scene.name = "TestScene"
+	_tree().root.add_child(scene)
+	_tree().current_scene = scene
+
+	audio.set_region("Forest")
+	var player: AudioStreamPlayer = _player_for(audio, load(theme_path))
+	check(player != null and player.playing, "ForestTheme plays for non-Forest scene")
+	check_eq(audio.current_music(), &"ForestTheme", "current_music matches ForestTheme")
+
+	_tree().current_scene = null
+	_tree().root.remove_child(scene)
+	scene.free()
+	await _discard(audio)
+	_restore_buses(saved_buses)
+
+
+func test_set_region_switches_crossfades_and_repeats_are_noops() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	var forest_path: String = _save_wav("SwitchForest")
+	var harbor_path: String = _save_wav("SwitchHarbor")
+	var table: Resource = _table(
+		{"ForestTheme": forest_path, "HarborTheme": harbor_path},
+		{"Forest": "ForestTheme", "Harbor": "HarborTheme"},
+	)
+	var audio: Node = await _add(_audio(table))
+	audio.set_region("Forest")
+	var forest_player: AudioStreamPlayer = _player_for(audio, load(forest_path))
+	check(forest_player != null and forest_player.playing, "ForestTheme starts")
+
+	audio.set_region("Harbor")
+	var harbor_player: AudioStreamPlayer = _player_for(audio, load(harbor_path))
+	check(harbor_player != null and harbor_player.playing, "HarborTheme starts")
+	check(forest_player != null and not forest_player.playing, "ForestTheme stops")
+
+	audio.set_region("Harbor")
+	check(
+		_player_for(audio, load(harbor_path)) == harbor_player and harbor_player.playing,
+		"repeating set_region Harbor keeps its player",
+	)
+	await _discard(audio)
+	_restore_buses(saved_buses)
+
+
+func test_set_region_unknown_warns_once_and_keeps_playing() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	var forest_path: String = _save_wav("UnknownRegForest")
+	var table: Resource = _table({"ForestTheme": forest_path}, {"Forest": "ForestTheme"})
+	var audio: Node = await _add(_audio(table))
+	audio.set_region("Forest")
+	var player: AudioStreamPlayer = _player_for(audio, load(forest_path))
+
+	take_warnings()
+	audio.set_region("Cave")
+	audio.set_region("Cave")
+	var warnings: PackedStringArray = take_warnings()
+	check_eq(warnings.size(), 1, "one warning for missing region Cave: %s" % [warnings])
+	if warnings.size() == 1:
+		check(warnings[0].contains("NmgAudio:"), "warning prefixed with NmgAudio:")
+		check(warnings[0].contains("Cave"), "warning names Cave")
+	check(player != null and player.playing, "current music keeps playing")
+	check_eq(audio.current_music(), &"ForestTheme", "current_music unchanged")
+	await _discard(audio)
+	_restore_buses(saved_buses)
+
+
+func test_explicit_set_region_is_not_overridden_by_deferred_scene_lookup() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	var forest_path: String = _save_wav("OverrideForest")
+	var harbor_path: String = _save_wav("OverrideHarbor")
+	var table: Resource = _table(
+		{"ForestTheme": forest_path, "HarborTheme": harbor_path},
+		{"Forest": "ForestTheme", "Harbor": "HarborTheme"},
+	)
+	var scene: Node = Node.new()
+	scene.name = "Forest"
+	_tree().root.add_child(scene)
+	_tree().current_scene = scene
+
+	var audio: Node = _audio(table)
+	_tree().root.add_child(audio)
+	# Call set_region in the same frame _ready schedules _auto_region_music deferred.
+	audio.set_region("Harbor")
+	await _tree().process_frame
+	await _tree().process_frame
+	check_eq(audio.current_music(), &"HarborTheme", "HarborTheme kept over Forest scene lookup")
+	check(_player_for(audio, load(forest_path)) == null, "ForestTheme never started")
+	check(
+		_player_for(audio, load(harbor_path)) != null,
+		"HarborTheme player active",
+	)
+	_tree().current_scene = null
+	_tree().root.remove_child(scene)
+	scene.free()
+	await _discard(audio)
+	_restore_buses(saved_buses)
+
+
+func test_region_music_stays_silent_for_scene_without_theme() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	var table: Resource = _table({}, {"Forest": "ForestTheme"})
+	var scene: Node = Node.new()
+	scene.name = "Menu"
+	_tree().root.add_child(scene)
+	_tree().current_scene = scene
+
+	take_warnings()
+	var audio: Node = await _add(_audio(table))
+	audio.region_music()
+	var warnings: PackedStringArray = take_warnings()
+	check_eq(warnings.size(), 0, "region_music is silent for scene without theme")
+	check_eq(audio.current_music(), &"", "no track started for Menu")
+
+	_tree().current_scene = null
+	_tree().root.remove_child(scene)
+	scene.free()
+	await _discard(audio)
+	_restore_buses(saved_buses)
+
+
+func test_two_regions_sharing_one_track_do_not_restart_it() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	var forest_path: String = _save_wav("SharedForest")
+	var table: Resource = _table(
+		{"ForestTheme": forest_path},
+		{"Forest": "ForestTheme", "ForestEdge": "ForestTheme"},
+	)
+	var audio: Node = await _add(_audio(table))
+	audio.set_region("Forest")
+	var first_player: AudioStreamPlayer = _player_for(audio, load(forest_path))
+	check(first_player != null and first_player.playing, "ForestTheme starts for Forest")
+
+	audio.set_region("ForestEdge")
+	check(
+		_player_for(audio, load(forest_path)) == first_player and first_player.playing,
+		"ForestEdge sharing ForestTheme keeps the same player playing",
+	)
+	check_eq(audio.current_music(), &"ForestTheme", "current_music stays ForestTheme")
 	await _discard(audio)
 	_restore_buses(saved_buses)

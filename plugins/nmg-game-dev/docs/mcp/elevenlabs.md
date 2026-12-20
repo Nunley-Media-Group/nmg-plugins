@@ -70,7 +70,7 @@ order:
    $Audio.stinger("Fanfare")    # the music ducks by duck_db until the stinger finishes
    ```
 
-The component has eleven methods:
+The component has twelve methods:
 
 | Method | Behavior |
 |--------|----------|
@@ -82,7 +82,8 @@ The component has eleven methods:
 | `ui(name)` | A non-positional UI sound at the sfx volume, with no pitch change. |
 | `music(name)` | A music track. It crossfades from the track playing over `crossfade_seconds` and replays the track when it finishes. A repeat of the playing track does nothing. |
 | `stinger(name)` | A one-shot over the music, at its own pitch (no `pitch_jitter`). The music drops by `duck_db` while the stinger plays and returns when it finishes. |
-| `region_music()` | Plays the `music` theme of the current scene's region, when the table names one. It runs when the component is ready. |
+| `region_music()` | Plays the `music` theme of the current scene's region, when the table names one. It runs when the component is ready unless `set_region` was called first. |
+| `set_region(region_name)` | Plays the `music` theme mapped to `region_name` in `table.themes` (same crossfade and repeat-is-a-no-op rules as `music`). Use it for test scenes, sub-areas, additively loaded regions, or scenes whose root name differs from the region's asset name. Warns once and leaves the current music playing when the region has no theme. |
 | `set_volumes(master, music, sfx)` | Sets the three linear volumes from 0 to 1 on the `Master`, `Music`, and `SFX` buses and saves them to `settings_path`, so `_ready` restores them. |
 | `stop_all()` | Stops all players owned by the component, kills fade tweens, frees positional one-shot players, releases held streams, and clears track and duck state without touching saved volumes. Runs automatically when leaving the tree or quitting. |
 

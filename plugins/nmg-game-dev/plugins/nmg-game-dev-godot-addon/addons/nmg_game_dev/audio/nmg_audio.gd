@@ -24,6 +24,11 @@ extends Node
 ## Cleanup (#325): stop_all stops every player owned by this component, kills fade tweens, frees
 ## positional one-shot players, releases streams, and clears track and duck state. _exit_tree calls
 ## stop_all automatically when the node leaves the tree or the game quits.
+##
+## Regions (#326): _ready calls region_music deferred to match the current scene's name when no
+## explicit region has been set. Use set_region(region_name) instead for test scenes, sub-areas,
+## streamed or additively loaded regions, or scenes whose root node does not match the region's
+## asset name.
 
 const MIN_DB: float = -80.0
 const VOLUMES_SECTION: String = "volumes"
@@ -59,6 +64,8 @@ var _ducked: bool = false
 var _warned: Dictionary = {}
 var _warned_buses: Dictionary = {}
 var _stopped_on_exit: bool = false
+var _region_explicit: bool = false
+var _warned_regions: Dictionary = {}
 
 
 ## Ensure the Music and SFX buses exist and send to Master. Existing buses, their order, sends,
@@ -78,7 +85,7 @@ func _ready() -> void:
 	_ensure_players()
 	if _load_volumes():
 		_apply_bus_volumes()
-	call_deferred("region_music")
+	call_deferred("_auto_region_music")
 
 
 func _exit_tree() -> void:
@@ -269,6 +276,28 @@ func region_music() -> void:
 	var scene_name: String = String(scene.name)
 	if table.themes.has(scene_name):
 		music(StringName(String(table.themes[scene_name])))
+
+
+## Play the theme mapped to region_name in table.themes through music(), crossfading from the
+## active track and leaving an identical track running. Use this instead of relying on the scene
+## name for test scenes, sub-areas, additively loaded regions, or differently named roots. Stops
+## _ready's deferred scene-name lookup from overriding the choice. If table is null or has no
+## entry for region_name, leaves the current music playing and pushes one warning per region.
+func set_region(region_name: StringName) -> void:
+	_region_explicit = true
+	var key: String = String(region_name)
+	if table == null or not table.themes.has(key):
+		if not _warned_regions.has(region_name):
+			_warned_regions[region_name] = true
+			push_warning("NmgAudio: no theme for region %s" % region_name)
+		return
+	music(StringName(String(table.themes[key])))
+
+
+func _auto_region_music() -> void:
+	if _region_explicit:
+		return
+	region_music()
 
 
 ## Set the master, music, and sfx volumes (linear 0 to 1) on the Master, Music, and SFX buses, so
