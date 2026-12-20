@@ -27,7 +27,11 @@ The full reference is `docs/skills/convert-to-godot.md`.
    `.uproject` at its root. Godot 4 (`GODOT_BIN`, `godot` on PATH, or `/Applications/Godot.app`)
    and Blender (`BLENDER_BIN` or `BLENDER_APP`) must be installed, and ffmpeg (`FFMPEG_BIN` or PATH)
    when the project has music. Onboarding needs `TEXTURE_GEN_MODELS_DIR`, or pass
-   `--models-dir <volume>/nmg-texture-models` to every command below.
+   `--models-dir <volume>/nmg-texture-models` to every command below. If `nmg-onboard.json` sets
+   `"autostart_hooks": false` (saved by `onboard install --no-autostart-hooks`), conversion keeps
+   the Blender `start-blender-mcp.sh` SessionStart hook off without reporting drift; run
+   `scripts/start-blender-mcp.sh` before the first Blender MCP use, or re-onboard with
+   `--autostart-hooks` to restore it.
 
 2. **Dry run and confirm.** Run
    `uv run --project "${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-<plugin-root>}}" python -m nmg_game_dev.convert --project "${PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-.}}" --dry-run`.
@@ -72,6 +76,8 @@ The full reference is `docs/skills/convert-to-godot.md`.
 - `audio.encoder_missing` → the resolved ffmpeg cannot encode `libvorbis`. Run
   `brew install ffmpeg-full` and set `FFMPEG_BIN=/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg` (keg-only,
   not on `PATH`), then rerun.
+- `onboard.config_invalid` → fix `autostart_hooks` in `nmg-onboard.json` to `true` or `false` (or
+  remove the key/file), then rerun.
 - `onboard.*` → follow the onboarding remediation (see `/onboard-consumer`), then rerun.
 - Any finalize, audio, or `design.*` code → follow the remediation in the report row, then rerun.
 - `convert.settings_invalid` → fix the JSON in `.claude/settings.json` or

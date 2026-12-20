@@ -37,6 +37,29 @@ A project that was set up for the previous engine target converts to Godot with 
 source, imports the audio, re-scaffolds the design backlog, and removes the old engine files only
 after every item converts. See [docs/skills/convert-to-godot.md](../skills/convert-to-godot.md).
 
+## Optional: disabling the Blender autostart hook
+
+By default, onboarding adds the `scripts/start-blender-mcp.sh` `SessionStart` hook to
+`.claude/settings.json` (and `.agents/hooks.json`) so Blender starts automatically with each
+session. To keep Blender off until you need it:
+
+1. Run onboarding with `--no-autostart-hooks`:
+   `python -m nmg_game_dev.onboard install --consumer . --no-autostart-hooks`
+   This saves `{"autostart_hooks": false}` in version-controlled `nmg-onboard.json`, removes only
+   the framework's exact `start-blender-mcp.sh` hook (preserving every other hook, group, and key),
+   and keeps it off on every later onboard (`--refresh` or not) and `/convert-to-godot` run with no
+   hook drift reported.
+2. Start Blender on demand whenever you need Blender MCP tools:
+   `bash scripts/start-blender-mcp.sh`
+   Run it before your first Blender MCP call in a session.
+3. To turn autostart back on, run onboarding with `--autostart-hooks` (or remove
+   `autostart_hooks` / `nmg-onboard.json` and re-run onboarding). This clears the saved opt-out and
+   merges the `start-blender-mcp.sh` hook back in.
+
+If `nmg-onboard.json` is unreadable, not a JSON object, or sets `autostart_hooks` to anything other
+than `true` or `false`, onboarding stops with `onboard.config_invalid` before touching
+`.claude/settings.json`.
+
 ## Provider routing (`nmg-providers.json`)
 
 Committed `nmg-providers.json` stores your project's default provider for each creative role

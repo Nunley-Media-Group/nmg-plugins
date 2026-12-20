@@ -43,10 +43,13 @@ from nmg_game_dev.onboard.lfs import ensure_gitattributes_lfs, ensure_lfs_hooks
 from nmg_game_dev.onboard.report import StepResult
 from nmg_game_dev.onboard.secrets_hook import ensure_precommit_hook, ensure_secret_scanner
 from nmg_game_dev.onboard.settings import (
+    ONBOARD_CONFIG_FILENAME,
+    load_autostart_hooks,
     merge_antigravity_session_hooks,
     merge_dotenv,
     merge_env,
     merge_session_hooks,
+    save_autostart_hooks,
 )
 from nmg_game_dev.onboard.textures import REQUIRED_FREE_BYTES, install_models, missing_models
 from nmg_game_dev.providers import (
@@ -224,6 +227,7 @@ def run_onboard(
     game_dir: str = DEFAULT_GAME_DIR,
     models_dir: Path | None = None,
     providers: Mapping[str, object] | Path | str | None = None,
+    autostart_hooks: bool | None = None,
     skip_local_models: bool = False,
     refresh: bool = False,
     env: Mapping[str, str] | None = None,
@@ -249,6 +253,9 @@ def run_onboard(
         )
     game_rel = resolve_game_dir(game_dir)
     parsed_providers = parse_providers_input(providers) if providers is not None else None
+    config_path = target / ONBOARD_CONFIG_FILENAME
+    saved_autostart = load_autostart_hooks(config_path)
+    effective_autostart = saved_autostart if autostart_hooks is None else autostart_hooks
     models_root = None if skip_local_models else resolve_models_dir(models_dir, env_map, target)
     _check_framework(framework)
     _check_prerequisites(models_root, facts, free_bytes, which)
@@ -264,11 +271,14 @@ def run_onboard(
                 refresh=refresh,
             )
         )
+    if autostart_hooks is not None:
+        save_autostart_hooks(config_path, autostart_hooks)
     results.append(
         merge_session_hooks(
             "settings_hooks",
             target / ".claude" / "settings.json",
             framework / HOOK_TEMPLATE,
+            autostart_hooks=effective_autostart,
         )
     )
     results.append(
@@ -276,6 +286,7 @@ def run_onboard(
             "antigravity_hooks",
             target / ".agents" / "hooks.json",
             framework / ANTIGRAVITY_HOOK_TEMPLATE,
+            autostart_hooks=effective_autostart,
         )
     )
     results.append(

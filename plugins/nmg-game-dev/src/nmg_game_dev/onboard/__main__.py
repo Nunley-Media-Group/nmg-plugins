@@ -57,6 +57,17 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Restore drifted framework-owned copies, project keys, and export presets.",
     )
+    autostart = install.add_mutually_exclusive_group()
+    autostart.add_argument(
+        "--no-autostart-hooks",
+        action="store_true",
+        help="Opt out of the Blender autostart SessionStart hook and save the choice.",
+    )
+    autostart.add_argument(
+        "--autostart-hooks",
+        action="store_true",
+        help="Clear the autostart hook opt-out and restore the Blender SessionStart hook.",
+    )
     install.add_argument("--json", action="store_true", help="Print the report as JSON.")
 
     sub.add_parser("volumes", help="List volumes and whether each fits the texture models.")
@@ -69,6 +80,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "volumes":
         print(volumes_json())
         return 0
+    autostart_hooks: bool | None = None
+    if args.no_autostart_hooks:
+        autostart_hooks = False
+    elif args.autostart_hooks:
+        autostart_hooks = True
     env = dict(os.environ)
     try:
         results = run_onboard(
@@ -77,6 +93,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             game_dir=args.game_dir,
             models_dir=args.models_dir,
             providers=args.providers,
+            autostart_hooks=autostart_hooks,
             skip_local_models=args.skip_local_models,
             refresh=args.refresh,
             env=env,
