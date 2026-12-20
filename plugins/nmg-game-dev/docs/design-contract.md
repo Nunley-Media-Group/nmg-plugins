@@ -207,7 +207,12 @@ variant-free `res://assets/<Category>/<Name>/<Name>.tscn`, where `<Category>` an
 terrain entry's. At run time it loads the variant `NmgAssets.resolve_variant_path` picks (Mobile on
 mobile and web, Desktop elsewhere), so the region never hard-links a `Desktop/` or `Mobile/` path
 that an export preset drops. Scripts that need the loaded scene can connect to or `await` its
-`instance_loaded(node)` signal before the node is ready, or call `get_instance()` after loading. It gets no flat plane. A region without `terrain`, or whose terrain
+`instance_loaded(node)` signal before the node is ready, or call `get_instance()` after loading.
+Set `async_load` to `true` to defer runtime instancing until the shared background load finishes,
+or call `NmgAssets.preload_variants(root)` / `NmgAssets.preload_paths(paths)` ahead of time with
+`preload_progress`, `preload_finished`, and `release_preloaded()`. Under `--headless`, preloads
+and async nodes fall back to synchronous loading on the next frame flush with the same signals.
+It gets no flat plane. A region without `terrain`, or whose terrain
 scene does not exist yet, gets the flat ground: a `MeshInstance3D` with a 200 m `PlaneMesh` and a `StaticBody3D` with a
 `BoxShape3D`.
 
