@@ -1,8 +1,9 @@
 extends "res://addons/nmg_game_dev/tests/nmg_test_case.gd"
-## NmgAudio (#237): the six methods (AC1), a missing sound plays nothing and warns once (AC5),
-## music repeat, crossfade, loop, and stinger ducking (AC6), volumes saved and loaded (AC7), and
-## region music from the current scene, a timed crossfade, and new volumes reaching every sound
-## that is playing.
+## NmgAudio (#237, #323): the six methods (AC1), a missing sound plays nothing and warns once,
+## music repeat, crossfade, loop, and stinger ducking, volumes saved and loaded, region music from
+## the current scene, a timed crossfade, Master/Music/SFX audio bus routing, bus-driven volumes,
+## bus mute/effects, missing-bus fallback, preserving existing bus layouts, and non-fighting
+## components.
 
 const NmgAudioScript: GDScript = preload("res://addons/nmg_game_dev/audio/nmg_audio.gd")
 const NmgAudioTableScript: GDScript = preload("res://addons/nmg_game_dev/audio/nmg_audio_table.gd")
@@ -74,6 +75,59 @@ func _discard(audio: Node) -> void:
 	await _tree().create_timer(0.1).timeout
 
 
+func _snapshot_buses() -> Array[Dictionary]:
+	var snapshot: Array[Dictionary] = []
+	for index: int in range(AudioServer.bus_count):
+		var effects: Array[Dictionary] = []
+		for effect_index: int in range(AudioServer.get_bus_effect_count(index)):
+			effects.append({
+				"effect": AudioServer.get_bus_effect(index, effect_index),
+				"enabled": AudioServer.is_bus_effect_enabled(index, effect_index),
+			})
+		snapshot.append({
+			"name": AudioServer.get_bus_name(index),
+			"send": AudioServer.get_bus_send(index),
+			"volume_db": AudioServer.get_bus_volume_db(index),
+			"mute": AudioServer.is_bus_mute(index),
+			"solo": AudioServer.is_bus_solo(index),
+			"effects": effects,
+		})
+	return snapshot
+
+
+func _restore_buses(snapshot: Array[Dictionary]) -> void:
+	while AudioServer.bus_count > 1:
+		AudioServer.remove_bus(AudioServer.bus_count - 1)
+	for index: int in range(snapshot.size()):
+		if index >= AudioServer.bus_count:
+			AudioServer.add_bus(index)
+		AudioServer.set_bus_name(index, snapshot[index]["name"])
+	for index: int in range(snapshot.size()):
+		var entry: Dictionary = snapshot[index]
+		AudioServer.set_bus_send(index, entry["send"])
+		AudioServer.set_bus_volume_db(index, entry["volume_db"])
+		AudioServer.set_bus_mute(index, entry["mute"])
+		AudioServer.set_bus_solo(index, entry["solo"])
+		for effect_index: int in range(AudioServer.get_bus_effect_count(index) - 1, -1, -1):
+			AudioServer.remove_bus_effect(index, effect_index)
+		for effect_entry: Dictionary in entry["effects"]:
+			AudioServer.add_bus_effect(index, effect_entry["effect"])
+			var added: int = AudioServer.get_bus_effect_count(index) - 1
+			AudioServer.set_bus_effect_enabled(index, added, effect_entry["enabled"])
+
+
+func _clear_extra_buses() -> void:
+	while AudioServer.bus_count > 1:
+		AudioServer.remove_bus(AudioServer.bus_count - 1)
+
+
+func _check_db_eq(actual: float, expected: float, label: String) -> void:
+	check(
+		absf(actual - expected) < 0.001,
+		"%s: expected %f dB, got %f dB" % [label, expected, actual],
+	)
+
+
 func _remove_saved_volumes() -> void:
 	var absolute: String = ProjectSettings.globalize_path(SETTINGS_PATH)
 	if FileAccess.file_exists(SETTINGS_PATH):
@@ -105,6 +159,7 @@ func test_component_has_the_six_methods() -> void:
 
 
 func test_missing_sound_plays_nothing_and_warns_once() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
 	var audio: Node = await _add(_audio(_table({})))
 	take_warnings()
 	audio.sfx("NotYetImported", Vector3(1, 0, 0))
@@ -115,9 +170,11 @@ func test_missing_sound_plays_nothing_and_warns_once() -> void:
 		check(warnings[0].contains("NotYetImported"), "the warning names the sound: %s" % warnings[0])
 	check_eq(_playing_count(audio), 0, "nothing plays")
 	await _discard(audio)
+	_restore_buses(saved_buses)
 
 
 func test_music_repeat_crossfade_loop_and_stinger_duck() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
 	var a_path: String = _save_wav("A")
 	var b_path: String = _save_wav("B")
 	var s_path: String = _save_wav("S")
@@ -154,11 +211,13 @@ func test_music_repeat_crossfade_loop_and_stinger_duck() -> void:
 	s_player.finished.emit()
 	check_eq(b_player.volume_db, base_db, "the music returns when S finishes")
 	await _discard(audio)
+	_restore_buses(saved_buses)
 
 
 ## Let the streams really end, rather than emitting finished by hand: headless Godot mixes through
 ## its dummy audio driver, so a 0.2 s sound finishes in real time.
 func test_music_loops_and_the_duck_ends_when_the_streams_really_end() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
 	var m_path: String = _save_wav("RealEndMusic")
 	var s_path: String = _save_wav("RealEndStinger")
 	var audio: Node = await _add(_audio(_table({"M": m_path, "S": s_path})))
@@ -167,6 +226,7 @@ func test_music_loops_and_the_duck_ends_when_the_streams_really_end() -> void:
 	check(m_player != null and m_player.playing, "M plays")
 	if m_player == null:
 		await _discard(audio)
+		_restore_buses(saved_buses)
 		return
 	var base_db: float = m_player.volume_db
 	var m_ends: Array[int] = [0]
@@ -186,9 +246,11 @@ func test_music_loops_and_the_duck_ends_when_the_streams_really_end() -> void:
 		check(s_ends[0] > 0, "S reached its end within %s s" % REAL_END_TIMEOUT_S)
 	check_eq(m_player.volume_db, base_db, "the music returns when S really ends")
 	await _discard(audio)
+	_restore_buses(saved_buses)
 
 
 func test_volumes_persist_to_a_new_component() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
 	_remove_saved_volumes()
 	var first: Node = await _add(_audio(null, SETTINGS_PATH))
 	check_eq(first.get("master_volume"), 1.0, "master volume before set_volumes")
@@ -196,46 +258,119 @@ func test_volumes_persist_to_a_new_component() -> void:
 	first.set_volumes(0.8, 0.5, 1.0)
 	await _discard(first)
 	check(FileAccess.file_exists(SETTINGS_PATH), "set_volumes saved %s" % SETTINGS_PATH)
+	# Reset bus volumes before creating the second component so we prove _ready applies them.
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index(&"Master"), 0.0)
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index(&"Music"), 0.0)
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index(&"SFX"), -10.0)
 	var second: Node = await _add(_audio(null, SETTINGS_PATH))
 	check_eq(second.get("master_volume"), 0.8, "master volume")
 	check_eq(second.get("music_volume"), 0.5, "music volume")
 	check_eq(second.get("sfx_volume"), 1.0, "sfx volume")
+	_check_db_eq(
+		AudioServer.get_bus_volume_db(AudioServer.get_bus_index(&"Master")),
+		linear_to_db(0.8),
+		"Master bus volume loaded from saved settings",
+	)
+	_check_db_eq(
+		AudioServer.get_bus_volume_db(AudioServer.get_bus_index(&"Music")),
+		linear_to_db(0.5),
+		"Music bus volume loaded from saved settings",
+	)
+	_check_db_eq(
+		AudioServer.get_bus_volume_db(AudioServer.get_bus_index(&"SFX")),
+		0.0,
+		"SFX bus volume loaded from saved settings",
+	)
 	await _discard(second)
 	_remove_saved_volumes()
+	_restore_buses(saved_buses)
 
 
 func test_new_volumes_reach_the_sfx_ui_and_positional_sounds_playing_now() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
 	_remove_saved_volumes()
 	var pooled_path: String = _save_wav("Pooled")
+	var ui_path: String = _save_wav("UiClick")
 	var placed_path: String = _save_wav("Placed")
-	var table: Resource = _table({"Pooled": pooled_path, "Placed": placed_path})
+	var music_path: String = _save_wav("MusicVol")
+	var table: Resource = _table({
+		"Pooled": pooled_path,
+		"UiClick": ui_path,
+		"Placed": placed_path,
+		"MusicVol": music_path,
+	})
 	var audio: Node = await _add(_audio(table, SETTINGS_PATH))
 	audio.set("pitch_jitter", 0.0)
+	audio.music("MusicVol")
 	audio.sfx("Pooled")
+	audio.ui("UiClick")
 	audio.sfx("Placed", Vector3(2, 0, 0))
+	var music_player: AudioStreamPlayer = _player_for(audio, load(music_path))
 	var pooled: AudioStreamPlayer = _player_for(audio, load(pooled_path))
+	var ui_player: AudioStreamPlayer = _player_for(audio, load(ui_path))
 	var placed: AudioStreamPlayer3D = null
 	for child: Node in audio.get_children():
 		if child is AudioStreamPlayer3D:
 			placed = child as AudioStreamPlayer3D
+	check(music_player != null and music_player.playing, "the music plays")
 	check(pooled != null and pooled.playing, "the pooled sfx plays")
+	check(ui_player != null and ui_player.playing, "the ui sound plays")
 	check(placed != null and placed.playing, "the positional sfx plays")
 	check(pooled != null and absf(pooled.volume_db) < 0.001, "the pooled sfx starts at 0 dB")
 
-	audio.set_volumes(0.5, 1.0, 0.5)
-	var expected_db: float = linear_to_db(0.25)
+	audio.set_volumes(0.5, 0.25, 0.4)
+	_check_db_eq(
+		AudioServer.get_bus_volume_db(AudioServer.get_bus_index(&"Master")),
+		linear_to_db(0.5),
+		"Master bus volume after set_volumes",
+	)
+	_check_db_eq(
+		AudioServer.get_bus_volume_db(AudioServer.get_bus_index(&"Music")),
+		linear_to_db(0.25),
+		"Music bus volume after set_volumes",
+	)
+	_check_db_eq(
+		AudioServer.get_bus_volume_db(AudioServer.get_bus_index(&"SFX")),
+		linear_to_db(0.4),
+		"SFX bus volume after set_volumes",
+	)
+	if music_player != null:
+		check_eq(music_player.bus, &"Music", "music routed to Music")
+		_check_db_eq(music_player.volume_db, 0.0, "music player stays at 0 dB")
 	if pooled != null:
-		check(absf(pooled.volume_db - expected_db) < 0.001, "pooled sfx at %f dB" % pooled.volume_db)
+		check_eq(pooled.bus, &"SFX", "pooled sfx routed to SFX")
+		_check_db_eq(pooled.volume_db, 0.0, "pooled sfx player stays at 0 dB")
+	if ui_player != null:
+		check_eq(ui_player.bus, &"SFX", "ui sound routed to SFX")
+		_check_db_eq(ui_player.volume_db, 0.0, "ui player stays at 0 dB")
 	if placed != null:
-		check(
-			absf(placed.volume_db - expected_db) < 0.001,
-			"positional sfx at %f dB" % placed.volume_db,
-		)
+		check_eq(placed.bus, &"SFX", "positional sfx routed to SFX")
+		_check_db_eq(placed.volume_db, 0.0, "positional sfx player stays at 0 dB")
+
+	audio.set_volumes(0.0, 0.0, 0.0)
+	_check_db_eq(
+		AudioServer.get_bus_volume_db(AudioServer.get_bus_index(&"Master")),
+		-80.0,
+		"Master bus silent at 0",
+	)
+	_check_db_eq(
+		AudioServer.get_bus_volume_db(AudioServer.get_bus_index(&"Music")),
+		-80.0,
+		"Music bus silent at 0",
+	)
+	_check_db_eq(
+		AudioServer.get_bus_volume_db(AudioServer.get_bus_index(&"SFX")),
+		-80.0,
+		"SFX bus silent at 0",
+	)
+	check(FileAccess.file_exists(SETTINGS_PATH), "set_volumes saved %s" % SETTINGS_PATH)
 	await _discard(audio)
 	_remove_saved_volumes()
+	_restore_buses(saved_buses)
 
 
 func test_music_change_fades_over_crossfade_seconds() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
 	var a_path: String = _save_wav("FadeA")
 	var b_path: String = _save_wav("FadeB")
 	var audio: Node = _audio(_table({"FadeA": a_path, "FadeB": b_path}))
@@ -255,9 +390,11 @@ func test_music_change_fades_over_crossfade_seconds() -> void:
 	check(a_player != null and a_player.volume_db < -40.0, "A has faded out")
 	check(a_player != null and not a_player.playing, "A stops after its fade")
 	await _discard(audio)
+	_restore_buses(saved_buses)
 
 
 func test_region_music_plays_the_theme_of_the_current_scene() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
 	var theme_path: String = _save_wav("ForestTheme")
 	var table: Resource = _table({"ForestTheme": theme_path}, {"Forest": "ForestTheme"})
 	var audio: Node = await _add(_audio(table))
@@ -272,3 +409,248 @@ func test_region_music_plays_the_theme_of_the_current_scene() -> void:
 	_tree().root.remove_child(scene)
 	scene.free()
 	await _discard(audio)
+	_restore_buses(saved_buses)
+
+
+func test_ready_ensures_master_music_and_sfx_buses() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	_clear_extra_buses()
+	var audio: Node = await _add(_audio(null))
+	var master_idx: int = AudioServer.get_bus_index(&"Master")
+	var music_idx: int = AudioServer.get_bus_index(&"Music")
+	var sfx_idx: int = AudioServer.get_bus_index(&"SFX")
+	check(master_idx >= 0, "Master bus exists")
+	check(music_idx >= 0, "Music bus exists")
+	check(sfx_idx >= 0, "SFX bus exists")
+	if music_idx >= 0:
+		check_eq(AudioServer.get_bus_send(music_idx), &"Master", "Music sends to Master")
+	if sfx_idx >= 0:
+		check_eq(AudioServer.get_bus_send(sfx_idx), &"Master", "SFX sends to Master")
+	var count_before: int = AudioServer.bus_count
+	NmgAudioScript.ensure_buses()
+	check_eq(AudioServer.bus_count, count_before, "ensure_buses is idempotent")
+	await _discard(audio)
+	_restore_buses(saved_buses)
+
+
+func test_players_are_routed_to_music_and_sfx_buses() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	var m_path: String = _save_wav("RouteMusic")
+	var p_path: String = _save_wav("RoutePooled")
+	var u_path: String = _save_wav("RouteUi")
+	var pos_path: String = _save_wav("RoutePos")
+	var s_path: String = _save_wav("RouteStinger")
+	var table: Resource = _table({
+		"M": m_path,
+		"P": p_path,
+		"U": u_path,
+		"Pos": pos_path,
+		"S": s_path,
+	})
+	var audio: Node = await _add(_audio(table))
+	audio.music("M")
+	audio.sfx("P")
+	audio.ui("U")
+	audio.sfx("Pos", Vector3(1, 2, 3))
+	audio.stinger("S")
+	var m_player: AudioStreamPlayer = _player_for(audio, load(m_path))
+	var p_player: AudioStreamPlayer = _player_for(audio, load(p_path))
+	var u_player: AudioStreamPlayer = _player_for(audio, load(u_path))
+	var s_player: AudioStreamPlayer = _player_for(audio, load(s_path))
+	var pos_player: AudioStreamPlayer3D = null
+	for child: Node in audio.get_children():
+		if child is AudioStreamPlayer3D:
+			pos_player = child as AudioStreamPlayer3D
+	check(m_player != null and m_player.bus == &"Music", "music uses Music bus")
+	check(p_player != null and p_player.bus == &"SFX", "pooled sfx uses SFX bus")
+	check(u_player != null and u_player.bus == &"SFX", "ui uses SFX bus")
+	check(pos_player != null and pos_player.bus == &"SFX", "positional sfx uses SFX bus")
+	check(s_player != null and s_player.bus == &"SFX", "stinger uses SFX bus")
+	await _discard(audio)
+	_restore_buses(saved_buses)
+
+
+func test_bus_mute_and_effects_apply_without_calling_nmg_audio() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	var m_path: String = _save_wav("BusMuteMusic")
+	var p_path: String = _save_wav("BusFxPooled")
+	var u_path: String = _save_wav("BusFxUi")
+	var s_path: String = _save_wav("BusFxStinger")
+	var pos_path: String = _save_wav("BusFxPos")
+	var table: Resource = _table({
+		"M": m_path,
+		"P": p_path,
+		"U": u_path,
+		"S": s_path,
+		"Pos": pos_path,
+	})
+	var audio: Node = await _add(_audio(table))
+	audio.music("M")
+	audio.sfx("P")
+	audio.ui("U")
+	audio.stinger("S")
+	audio.sfx("Pos", Vector3(3, 0, 0))
+	var music_idx: int = AudioServer.get_bus_index(&"Music")
+	var sfx_idx: int = AudioServer.get_bus_index(&"SFX")
+	var filter: AudioEffectLowPassFilter = AudioEffectLowPassFilter.new()
+	AudioServer.set_bus_mute(music_idx, true)
+	AudioServer.add_bus_effect(sfx_idx, filter)
+	check(AudioServer.is_bus_mute(music_idx), "Music bus is muted")
+	check_eq(AudioServer.get_bus_effect_count(sfx_idx), 1, "SFX bus has the effect")
+	check_eq(_player_for(audio, load(m_path)).bus, &"Music", "music feeds muted Music bus")
+	check_eq(_player_for(audio, load(p_path)).bus, &"SFX", "pooled sfx feeds effected SFX bus")
+	check_eq(_player_for(audio, load(u_path)).bus, &"SFX", "ui feeds effected SFX bus")
+	check_eq(_player_for(audio, load(s_path)).bus, &"SFX", "stinger feeds effected SFX bus")
+	var pos_player: AudioStreamPlayer3D = null
+	for child: Node in audio.get_children():
+		if child is AudioStreamPlayer3D:
+			pos_player = child as AudioStreamPlayer3D
+	check(pos_player != null and pos_player.bus == &"SFX", "positional sfx feeds effected SFX bus")
+	await _discard(audio)
+	_restore_buses(saved_buses)
+
+
+func test_stinger_ducking_leaves_music_bus_volume_unchanged() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	_remove_saved_volumes()
+	var m_path: String = _save_wav("DuckBusMusic")
+	var s_path: String = _save_wav("DuckBusStinger")
+	var audio: Node = await _add(_audio(_table({"M": m_path, "S": s_path}), SETTINGS_PATH))
+	audio.set_volumes(1.0, 0.5, 1.0)
+	var music_idx: int = AudioServer.get_bus_index(&"Music")
+	var expected_bus_db: float = linear_to_db(0.5)
+	audio.music("M")
+	var m_player: AudioStreamPlayer = _player_for(audio, load(m_path))
+	var duck_db: float = audio.get("duck_db")
+	_check_db_eq(m_player.volume_db, 0.0, "music starts at 0 dB")
+	audio.stinger("S")
+	var s_player: AudioStreamPlayer = _player_for(audio, load(s_path))
+	_check_db_eq(m_player.volume_db, duck_db, "music ducks by duck_db")
+	_check_db_eq(
+		AudioServer.get_bus_volume_db(music_idx),
+		expected_bus_db,
+		"Music bus volume unchanged while ducked",
+	)
+	s_player.finished.emit()
+	_check_db_eq(m_player.volume_db, 0.0, "music returns to 0 dB after stinger")
+	_check_db_eq(
+		AudioServer.get_bus_volume_db(music_idx),
+		expected_bus_db,
+		"Music bus volume unchanged after stinger",
+	)
+	await _discard(audio)
+	_remove_saved_volumes()
+	_restore_buses(saved_buses)
+
+
+func test_missing_bus_falls_back_to_master_and_warns_once() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	_remove_saved_volumes()
+	var m_path: String = _save_wav("MissBusM1")
+	var m2_path: String = _save_wav("MissBusM2")
+	var s_path: String = _save_wav("MissBusS1")
+	var st_path: String = _save_wav("MissBusSt")
+	var table: Resource = _table({"M1": m_path, "M2": m2_path, "S1": s_path, "St": st_path})
+	var audio: Node = await _add(_audio(table, SETTINGS_PATH))
+	_clear_extra_buses()
+	take_warnings()
+	audio.music("M1")
+	audio.music("M2")
+	audio.sfx("S1")
+	audio.ui("S1")
+	audio.sfx("S1", Vector3(1, 0, 0))
+	audio.stinger("St")
+	audio.set_volumes(0.5, 0.25, 0.75)
+	var warnings: PackedStringArray = take_warnings()
+	check_eq(warnings.size(), 2, "one warning each for missing Music and SFX: %s" % [warnings])
+	var saw_music: bool = false
+	var saw_sfx: bool = false
+	for warning: String in warnings:
+		check(warning.contains("NmgAudio:"), "warning prefixed with NmgAudio:: %s" % warning)
+		if warning.contains("Music"):
+			saw_music = true
+		if warning.contains("SFX"):
+			saw_sfx = true
+	check(saw_music, "warning names Music")
+	check(saw_sfx, "warning names SFX")
+	_check_db_eq(
+		AudioServer.get_bus_volume_db(AudioServer.get_bus_index(&"Master")),
+		linear_to_db(0.5),
+		"Master volume updates even when Music and SFX are missing",
+	)
+	check_eq(_player_for(audio, load(m2_path)).bus, &"Master", "music falls back to Master")
+	check_eq(_player_for(audio, load(st_path)).bus, &"Master", "stinger falls back to Master")
+	for child: Node in audio.get_children():
+		if child is AudioStreamPlayer3D:
+			check_eq(
+				(child as AudioStreamPlayer3D).bus,
+				&"Master",
+				"positional sfx falls back to Master",
+			)
+	for child: Node in audio.get_children():
+		var player: AudioStreamPlayer = child as AudioStreamPlayer
+		if player != null and player.stream == load(s_path):
+			check_eq(player.bus, &"Master", "pooled/ui sfx falls back to Master")
+	await _discard(audio)
+	_remove_saved_volumes()
+	_restore_buses(saved_buses)
+
+
+func test_ensure_buses_preserves_existing_layout_and_effects() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	_clear_extra_buses()
+	var custom_idx: int = AudioServer.bus_count
+	AudioServer.add_bus(custom_idx)
+	AudioServer.set_bus_name(custom_idx, &"Voice")
+	AudioServer.set_bus_send(custom_idx, &"Master")
+	AudioServer.set_bus_volume_db(custom_idx, -6.5)
+	var reverb: AudioEffectReverb = AudioEffectReverb.new()
+	AudioServer.add_bus_effect(custom_idx, reverb)
+	var music_idx: int = AudioServer.bus_count
+	AudioServer.add_bus(music_idx)
+	AudioServer.set_bus_name(music_idx, &"Music")
+	AudioServer.set_bus_send(music_idx, &"Voice")
+	AudioServer.set_bus_volume_db(music_idx, -3.0)
+
+	var audio: Node = await _add(_audio(null))
+	check_eq(AudioServer.get_bus_name(0), "Master", "Master stays at index 0")
+	check_eq(AudioServer.get_bus_name(1), "Voice", "Voice stays at index 1")
+	check_eq(AudioServer.get_bus_send(1), &"Master", "Voice send unchanged")
+	_check_db_eq(AudioServer.get_bus_volume_db(1), -6.5, "Voice volume unchanged")
+	check_eq(AudioServer.get_bus_effect_count(1), 1, "Voice effect kept")
+	check_eq(AudioServer.get_bus_effect(1, 0), reverb, "Voice effect instance unchanged")
+	check_eq(AudioServer.get_bus_name(2), "Music", "Music stays at index 2")
+	check_eq(AudioServer.get_bus_send(2), &"Voice", "Music send unchanged")
+	_check_db_eq(AudioServer.get_bus_volume_db(2), -3.0, "Music volume unchanged")
+	var sfx_idx: int = AudioServer.get_bus_index(&"SFX")
+	check_eq(sfx_idx, 3, "missing SFX bus appended at index 3")
+	check_eq(AudioServer.get_bus_send(sfx_idx), &"Master", "added SFX sends to Master")
+	await _discard(audio)
+	_restore_buses(saved_buses)
+
+
+func test_second_component_without_saved_file_does_not_overwrite_bus_volumes() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	_remove_saved_volumes()
+	var first: Node = await _add(_audio(null, SETTINGS_PATH))
+	first.set_volumes(0.5, 0.25, 0.75)
+	var second: Node = await _add(_audio(null, UNSAVED_SETTINGS_PATH))
+	_check_db_eq(
+		AudioServer.get_bus_volume_db(AudioServer.get_bus_index(&"Master")),
+		linear_to_db(0.5),
+		"Master volume preserved when second component enters",
+	)
+	_check_db_eq(
+		AudioServer.get_bus_volume_db(AudioServer.get_bus_index(&"Music")),
+		linear_to_db(0.25),
+		"Music volume preserved when second component enters",
+	)
+	_check_db_eq(
+		AudioServer.get_bus_volume_db(AudioServer.get_bus_index(&"SFX")),
+		linear_to_db(0.75),
+		"SFX volume preserved when second component enters",
+	)
+	await _discard(second)
+	await _discard(first)
+	_remove_saved_volumes()
+	_restore_buses(saved_buses)
