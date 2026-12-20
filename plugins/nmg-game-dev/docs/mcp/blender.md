@@ -19,10 +19,16 @@ pin. Blender itself is 5.2 LTS.
 | Variable | Default | Used by |
 |----------|---------|---------|
 | `BLENDER_MCP_PORT` | `9876` | `start-blender-mcp.sh`: the port it checks for an already-running server |
-| `BLENDER_APP` | `/Applications/Blender.app` | `start-blender-mcp.sh` |
-| `BLENDER_BIN` | unset | `start-blender-mcp.sh`. Wins over `BLENDER_APP` when it is executable |
+| `BLENDER_APP` | `/Applications/Blender.app` | `start-blender-mcp.sh`, finalize CLI, contract CLI (env, then `.claude/settings.local.json` `env`) |
+| `BLENDER_BIN` | unset | `start-blender-mcp.sh`, finalize CLI, contract CLI. Wins over `BLENDER_APP` when it is executable |
 | `BLENDER_MCP_ADDON` | unset | `start-blender-mcp.sh`. Add-on module name tried before the defaults |
 | `BLENDER_USER_ADDONS` | unset | `install-blender-mcp-addon.sh`, passed through to the install command |
+
+The finalize and contract CLIs resolve Blender in this order: process environment `BLENDER_BIN`,
+process environment `BLENDER_APP/Contents/MacOS/Blender`, `env.BLENDER_BIN` and
+`env.BLENDER_APP/Contents/MacOS/Blender` from `<project>/.claude/settings.local.json`,
+`/Applications/Blender.app/Contents/MacOS/Blender`, then `blender` on `PATH`. Missing or unreadable
+settings files are skipped.
 
 ## Setup
 

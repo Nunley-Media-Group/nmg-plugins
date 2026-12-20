@@ -467,15 +467,19 @@ clips reports `cache_hit` from the step before it.
 | Variable | Default | Used by |
 |----------|---------|---------|
 | `NMG_GAME_DEV_CACHE_DIR` | `~/.cache/nmg-game-dev` | Cache root: `by-key/`, `runs/`, and `jobs/` |
-| `BLENDER_BIN` | unset | Blender executable. Wins when it is executable |
-| `BLENDER_APP` | `/Applications/Blender.app` | Blender app bundle. Its `Contents/MacOS/Blender` is used |
+| `BLENDER_BIN` | unset | Blender executable. Wins when it is executable (checked in env, then `.claude/settings.local.json`) |
+| `BLENDER_APP` | `/Applications/Blender.app` | Blender app bundle. Its `Contents/MacOS/Blender` is used (checked in env, then `.claude/settings.local.json`) |
 | `BLENDER_MCP_PORT` | `9876` | The live Blender session, for checkpoint and load-back |
 | `GODOT_BIN` | unset | Godot 4 executable for `import_godot` and `import_anims`. Wins when it is executable; otherwise `godot` on `PATH`, then `/Applications/Godot.app` |
 | `FFMPEG_BIN` | unset | ffmpeg executable for music imports in `import_audio`. Wins when it is executable; otherwise `ffmpeg` on `PATH` |
 
-Blender is resolved in this order: `BLENDER_BIN`, then `BLENDER_APP/Contents/MacOS/Blender`, then
-`/Applications/Blender.app/Contents/MacOS/Blender`. If none is executable, the job fails with
-`finalize.blender_not_found`.
+Blender is resolved in this order: process environment `BLENDER_BIN`, process environment
+`BLENDER_APP/Contents/MacOS/Blender`, `env.BLENDER_BIN` from
+`<project>/.claude/settings.local.json`, `env.BLENDER_APP/Contents/MacOS/Blender` from
+`<project>/.claude/settings.local.json`, `/Applications/Blender.app/Contents/MacOS/Blender`, then
+`blender` on `PATH`. The project root is `PROJECT_DIR` or `CLAUDE_PROJECT_DIR` when set, else the
+working directory. A missing or unreadable settings file (or one without an `env` object) is
+skipped. If none is executable, the job fails with `finalize.blender_not_found`.
 
 ## Error codes
 
@@ -493,7 +497,7 @@ Blender is resolved in this order: `BLENDER_BIN`, then `BLENDER_APP/Contents/Mac
 | `finalize.job_not_found` | No job has that id in this cache root. | Use the `job_id` that `finalize_asset` or `run_finalize_step` returned. |
 | `finalize.invalid_request` | `category` or `asset_class` is omitted, and no asset entry in `docs/design/backlog.json` supplies it. The message names the argument and the backlog path. | Pass the argument, or add the asset's design doc, run `python -m nmg_game_dev.design sync`, then rerun. |
 | `finalize.record_not_written` | The run finished, but its record or log copies under `<consumer>/.nmg/finalize/` could not be written, or no Godot project holds `export_root`. The run's `state`, `result`, and `error` are unchanged. The warning is in `result.warnings` on success, or in the job's `warnings` on failure. A failed write also removes an older record for the asset, so the check cannot report that older run as current. | Check that `<consumer>/.nmg/finalize` is writable and that `export_root` is inside the Godot project, then rerun the asset. |
-| `finalize.blender_not_found` | No Blender executable at `BLENDER_BIN`, `BLENDER_APP`, or `/Applications/Blender.app`. | Set `BLENDER_BIN` to the Blender executable, or `BLENDER_APP` to the app bundle, then rerun. |
+| `finalize.blender_not_found` | No Blender executable in env (`BLENDER_BIN`, `BLENDER_APP`), `.claude/settings.local.json` `env`, `/Applications/Blender.app`, or `blender` on `PATH`. | Set `BLENDER_BIN` to the Blender executable or `BLENDER_APP` to the app bundle in the environment or in the project's `.claude/settings.local.json` `env` block, then rerun. |
 | `finalize.collection_not_found` | The session, or `--blend`, has no collection named `<Name>`. | Check that the collection name matches `--collection` and is PascalCase. |
 | `quality.contract_failed` | A contract report failed. Its findings name each rule and target. A `material_variant.*` finding names the variant and the rule. | Fix each finding in Blender, or in `<Name>.material-variants.json`, using `docs/asset-contract.md`, then rerun. |
 | `finalize.material_variants_not_found` | The `material_variants_path` does not exist. | Pass the path of an existing declaration, or omit it to use the one beside the `.blend`. |

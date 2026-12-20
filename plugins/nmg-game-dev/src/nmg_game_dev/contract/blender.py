@@ -1,53 +1,33 @@
 """Blender resolution and headless launch for the contract CLI.
 
-Resolution order matches ``scripts/run-blender-tests.sh``: ``BLENDER_BIN``, then
-``BLENDER_APP/Contents/MacOS/Blender``, then the documented ``/Applications`` default.
+Delegates resolution to ``nmg_game_dev.pipeline.blender_proc.resolve_blender`` so the contract
+and finalize CLIs share the same order: process env ``BLENDER_BIN``, process env ``BLENDER_APP``,
+``<project>/.claude/settings.local.json`` ``env.BLENDER_BIN`` / ``env.BLENDER_APP``, the
+documented ``/Applications/Blender.app`` default, then ``blender`` on ``PATH``.
 """
 
 from __future__ import annotations
 
-import os
 import subprocess
 from pathlib import Path
 from typing import Final
 
+from nmg_game_dev.pipeline.blender_proc import resolve_blender as _resolve_blender
 from nmg_game_dev.pipeline.errors import PipelineError
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[3]
 ENTRY_SCRIPT: Path = REPO_ROOT / "scripts" / "blender" / "contract_entry.py"
 DEFAULT_BLENDER_APP: Path = Path("/Applications/Blender.app")
 
-_BINARY_RELATIVE: Final = Path("Contents") / "MacOS" / "Blender"
 _STDERR_TAIL_LINES: Final = 12
 
 
 def resolve_blender() -> Path:
     """Return the Blender executable, or raise ``contract.blender_not_found`` with the tries."""
-    tried: list[str] = []
-
-    override = os.environ.get("BLENDER_BIN", "")
-    if override:
-        if _is_executable(Path(override)):
-            return Path(override)
-        tried.append(f"BLENDER_BIN={override}")
-
-    candidates: list[Path] = []
-    app = os.environ.get("BLENDER_APP", "")
-    if app:
-        candidates.append(Path(app) / _BINARY_RELATIVE)
-    candidates.append(DEFAULT_BLENDER_APP / _BINARY_RELATIVE)
-
-    for candidate in candidates:
-        if _is_executable(candidate):
-            return candidate
-        tried.append(str(candidate))
-
-    raise PipelineError(
-        code="contract.blender_not_found",
-        message=f"Blender was not found. Tried: {', '.join(tried)}.",
-        remediation="Set BLENDER_BIN to the Blender executable, or BLENDER_APP to the Blender.app "
-        "bundle, then rerun.",
+    return _resolve_blender(
+        error_code="contract.blender_not_found",
         stage="contract",
+        default_app=DEFAULT_BLENDER_APP,
     )
 
 
@@ -90,7 +70,3 @@ def stderr_tail(result: subprocess.CompletedProcess[str]) -> str:
     source = result.stderr or result.stdout or ""
     lines = [line for line in source.splitlines() if line.strip()]
     return "\n".join(lines[-_STDERR_TAIL_LINES:]) or "(Blender printed no output)"
-
-
-def _is_executable(path: Path) -> bool:
-    return path.is_file() and os.access(path, os.X_OK)
