@@ -56,6 +56,10 @@ _STEP_VERSION: Final = "6"
 # Mirrors BAKE_VERSION in the add-on's bake_core/cache.py, which imports bpy.  Only the bake key
 # carries it, so a bake change (#240) misses cached bake outputs without moving _STEP_VERSION.
 _BAKE_VERSION: Final = "2"
+# Mirrors COLLISION_VERSION in nmg_game_dev/godot/collision.py.  Only the import_godot key carries
+# it, so assets finalized before per-class collision (#314) rerun import_godot without moving
+# _STEP_VERSION or invalidating earlier Blender steps.
+_COLLISION_VERSION: Final = "1"
 _REPO_ROOT: Final = Path(__file__).resolve().parents[3]
 _BUDGET_TABLE: Final = (
     _REPO_ROOT / "plugins" / "nmg-game-dev-blender-addon" / "utils" / "budgets.py"
@@ -263,7 +267,9 @@ def settings_hash(step: StepName, request: FinalizeRequest, budgets: str) -> str
         settings |= {
             "collection": request.collection,
             "category": request.category,
+            "asset_class": request.asset_class,
             "export_root": str(request.export_root),
+            "collision_version": _COLLISION_VERSION,
         }
     else:
         raise ValueError(f"{step} is a per-clip step and has no whole-step settings hash")

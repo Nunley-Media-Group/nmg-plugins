@@ -473,7 +473,12 @@ def _run_import(run: _Run, outputs_by_step: dict[str, dict[str, Any]]) -> dict[s
         )
     else:
         imports = import_variants(
-            runner, project, name=request.collection, variant_dirs=folders, sidecar=sidecar
+            runner,
+            project,
+            name=request.collection,
+            variant_dirs=folders,
+            sidecar=sidecar,
+            asset_class=request.asset_class,
         )
     return {
         "desktop_resource_path": imports["Desktop"]["resource_path"],

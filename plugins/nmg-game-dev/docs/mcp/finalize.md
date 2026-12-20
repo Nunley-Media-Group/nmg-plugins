@@ -227,7 +227,7 @@ import_godot → import_anims, and each step can also run alone:
 | `export` | Blender, read-only | `variants.blend` to `<Variant>/<Name>.glb`, the PNG sets, both `nmg-asset.json` files, and `nmg-variants.json` | Pre-export contract report, gated by `quality.contract_failed` |
 | `export_anims` | Blender, read-only | `checkpoint.blend` (the session's current actions) to `Animations/A_<Name>_<Clip>.glb` and `nmg-animations.json` | One `.glb` per clip, cached per clip. Fails with `finalize.clip_rig_mismatch`, `finalize.clip_name_duplicate`, or `finalize.clip_name_invalid` before any file is written |
 | `reimport` | Blender, factory startup | Exported `.glb` files | Re-import report per variant, gated by `quality.reimport_mismatch` |
-| `import_godot` | Godot, headless | Material-variant `.tres` files, then `--import` and the asset probe | Outputs `desktop_resource_path` and `mobile_resource_path` (`res://assets/<Category>/<Name>/<Variant>/<Name>.glb`) and the probe results under `imports`. Fails with `godot.not_found`, `import_godot.project_missing`, `import_godot.import_failed`, or `import_godot.mismatch` |
+| `import_godot` | Godot, headless | Material-variant `.tres` files, per-class collision `.glb.import` settings, then `--import` and the asset probe | Outputs `desktop_resource_path` and `mobile_resource_path` (`res://assets/<Category>/<Name>/<Variant>/<Name>.glb`) and the probe results (including per-variant `collision: {shape_type, count}`) under `imports`. Fails with `godot.not_found`, `import_godot.project_missing`, `import_godot.import_failed`, `import_godot.mismatch`, or `import_godot.collision_mismatch` |
 | `import_anims` | Godot, headless | Each changed clip's `.import` file (`importer="animation_library"`), then `--import` and the animation probe | Clip and frame-count check against the sidecar, failing with `import_anims.clip_mismatch` or `import_anims.failed`. Compatible-skeleton report |
 
 `export_anims` runs after `export`, and `import_anims` runs after `import_godot`. `finalize all` runs
@@ -429,7 +429,7 @@ A change to any mesh, material, or image misses the cache from the first affecte
 before it still hit. `--force` (or `force` on the tools) ignores the cache and reruns every step.
 
 The wait options are not part of any cache key, so changing them reuses every cached step. The
-`import_godot` key covers the collection, the category, and the export root. The step version is part
+`import_godot` key covers the collection, the category, the asset class, the collision version, and the export root. The step version is part
 of every key, so no cache entry written before Godot became the engine can satisfy `import_godot`. Each batch item is cached under its own asset hash, exactly as a
 single collection is.
 
@@ -495,6 +495,7 @@ Blender is resolved in this order: `BLENDER_BIN`, then `BLENDER_APP/Contents/Mac
 | `import_godot.project_missing` | No `project.godot` at or above `export_root`. | Run `/onboard-consumer` to create `game/project.godot`, or pass an export root inside the Godot project (`game/assets`). |
 | `import_godot.import_failed` | The headless `--import` exited non-zero or printed an `ERROR:` line. The first such line is in the message. | Fix the file the error names, then rerun `import_godot`. |
 | `import_godot.mismatch` | A probed variant's mesh names, triangles, material slots, or bounds differ from its `nmg-asset.json`, or a terrain chunk is missing. The message names the mesh and the field. | Rerun finalize with `force` so the variant is re-exported and re-imported. |
+| `import_godot.collision_mismatch` | A probed variant is missing a collision shape, has an extra or unexpected shape, or has the wrong body/shape type for its asset class. The message names the variant, the mesh, the expected shape type, and what was imported. | Rerun `import_godot` with `force` so the `.glb.import` settings are rewritten and Godot regenerates collision. |
 | `import_godot.terrain_height_mismatch` | A terrain scene's collision or chunk height range differs from the sidecar by more than 5 cm. | Re-export the terrain with `force`. If it persists, check the heightmap encoding and the spacing in `nmg-variants.json`. |
 | `finalize.clip_name_invalid` | A clip's bare name (its action name minus any `@SK_<Name>` suffix) does not match `^[A-Za-z][A-Za-z0-9_]*$`. The message names it. Nothing was exported. | Rename the action to start with a letter and use only letters, digits, and underscores, then rerun. |
 | `finalize.clip_rig_mismatch` | An action on `SK_<Name>` carries an `@` suffix naming another rig, such as `Idle@SK_Cop` on `SK_StreetThug`. The message names each action. Nothing was exported. | Rename each action to `<Clip>@SK_<Name>` for this rig, or remove the suffix, then rerun finalize. |
