@@ -38,6 +38,23 @@ Two more calls cover the test runs and the autoplay:
 - `NmgLaunch.save_dir()` returns `user://nmg-test/` (created on demand) when the game runs with
   `--nmg-test-saves`, and `user://` otherwise. Save through it, so test runs never touch the
   player's saves.
+- `--nmg-timeout=<seconds>` bounds a direct run in wall-clock time (positive integer or decimal,
+  for example `30` or `2.5`; bare flags, non-numbers, zero, and negative values fail immediately
+  with an error naming `--nmg-timeout` and the value and exit code `1`):
+
+  ```
+  godot --headless --path game <scene> -- --nmg-autoplay --nmg-test-saves --nmg-timeout=30
+  ```
+
+  The clock starts when `NmgLaunch` reads its options and ignores both `get_tree().paused` and
+  `Engine.time_scale`. When the limit passes while frames are running, `NmgLaunch` logs
+  `NmgLaunch: the run passed its --nmg-timeout limit of <seconds> s and was stopped` and runs its
+  shutdown sequence with exit code `124` (including `about_to_quit(124)`). On desktop, a watchdog
+  thread forces exit with the same error line and a non-zero exit code after a 1-second grace period
+  if the main thread stops processing frames (skipping clean shutdown). It is separate from
+  `--nmg-shot-after` (the shot's scene-tree timer) and from `NMG_GODOT_TIMEOUT_S` (the outer
+  subprocess timeout); when `--nmg-timeout` and `--nmg-shot` are both present, whichever ends the
+  run first wins.
 
 ## Smoke run
 
@@ -133,6 +150,8 @@ names). See [docs/mcp/finalize.md](../mcp/finalize.md#game_screenshot-251).
 | `shot.invalid_after` | `after` is negative (CLI) or outside 0 to 60 seconds (tool) | Pass a shorter or non-negative delay |
 | `godot.not_found` | No Godot binary | Install Godot 4 or set `GODOT_BIN` |
 | `godot.project_missing` | No `project.godot` at the expected path | Run `/onboard-consumer`, or pass `--project` |
+| `--nmg-timeout` (exit `124`) | A direct run exceeded its wall-clock `--nmg-timeout` limit | Check why the scene did not quit (or raise `--nmg-timeout`). A blocked main thread exits non-zero via the desktop watchdog |
+| `--nmg-timeout` (exit `1`) | Bare `--nmg-timeout` flag or non-positive / non-numeric value | Pass a positive number of seconds such as `--nmg-timeout=30` |
 
 No screenshot runs during `/ship`, and the capture does not compare images against reference
 renders. The gate that protects the add-on runs its own unit tests only, not the game.
