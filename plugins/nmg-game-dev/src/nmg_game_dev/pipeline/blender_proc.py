@@ -11,10 +11,13 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Final, Protocol
+
+from nmg_game_dev.design.paths import project_root
 
 from .errors import PipelineError
 
@@ -24,6 +27,7 @@ REPO_ROOT: Final = Path(__file__).resolve().parents[3]
 ENTRY_SCRIPT: Final = REPO_ROOT / "scripts" / "blender" / "finalize_entry.py"
 DEFAULT_BLENDER_APP: Final = Path("/Applications/Blender.app")
 _BINARY_RELATIVE: Final = Path("Contents") / "MacOS" / "Blender"
+_SETTINGS_LOCAL: Final = Path(".claude") / "settings.local.json"
 _PROGRESS_PREFIX: Final = "NMG_PROGRESS "
 
 
@@ -47,35 +51,93 @@ class StepRunner(Protocol):
         ...
 
 
-def resolve_blender() -> Path:
-    """Return the Blender executable.
+def _read_settings_env(path: Path) -> dict[str, str]:
+    """Read string entries from ``env`` in ``.claude/settings.local.json``; skip if unreadable."""
+    if not path.is_file():
+        return {}
+    try:
+        data: Any = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    env = data.get("env")
+    if not isinstance(env, dict):
+        return {}
+    return {k: v for k, v in env.items() if isinstance(k, str) and isinstance(v, str)}
 
-    Resolution order: ``BLENDER_BIN``, then ``BLENDER_APP/Contents/MacOS/Blender``, then the
-    documented ``/Applications/Blender.app`` default.  Raises ``finalize.blender_not_found``.
-    """
-    tried: list[str] = []
-    override = os.environ.get("BLENDER_BIN", "")
+
+def _check_source_env(
+    env: Mapping[str, str],
+    *,
+    label_prefix: str,
+    tried: list[str],
+) -> Path | None:
+    """Try ``BLENDER_BIN`` then ``BLENDER_APP`` from one environment mapping."""
+    override = env.get("BLENDER_BIN", "")
     if override:
-        if _is_executable(Path(override)):
-            return Path(override)
-        tried.append(f"BLENDER_BIN={override}")
-
-    candidates: list[Path] = []
-    app = os.environ.get("BLENDER_APP", "")
-    if app:
-        candidates.append(Path(app) / _BINARY_RELATIVE)
-    candidates.append(DEFAULT_BLENDER_APP / _BINARY_RELATIVE)
-    for candidate in candidates:
+        candidate = Path(override)
         if _is_executable(candidate):
             return candidate
-        tried.append(str(candidate))
+        tried.append(f"{label_prefix}BLENDER_BIN={override}")
+
+    app = env.get("BLENDER_APP", "")
+    if app:
+        candidate = Path(app) / _BINARY_RELATIVE
+        if _is_executable(candidate):
+            return candidate
+        tried.append(f"{label_prefix}{candidate}")
+    return None
+
+
+def resolve_blender(
+    *,
+    error_code: str = "finalize.blender_not_found",
+    stage: str = "finalize",
+    default_app: Path | None = None,
+) -> Path:
+    """Return the Blender executable.
+
+    Resolution order: process env ``BLENDER_BIN``, process env ``BLENDER_APP``,
+    ``<project>/.claude/settings.local.json`` ``env.BLENDER_BIN``, settings-file
+    ``env.BLENDER_APP``, ``/Applications/Blender.app``, then ``blender`` on ``PATH``.
+    Raises ``PipelineError`` with ``error_code`` when none is executable.
+    """
+    tried: list[str] = []
+
+    found = _check_source_env(os.environ, label_prefix="", tried=tried)
+    if found is not None:
+        return found
+
+    settings_path = project_root() / _SETTINGS_LOCAL
+    settings_env = _read_settings_env(settings_path)
+    before_settings = len(tried)
+    found = _check_source_env(settings_env, label_prefix=f"{settings_path} ", tried=tried)
+    if found is not None:
+        return found
+    if len(tried) == before_settings:
+        tried.append(str(settings_path))
+
+    bundle = DEFAULT_BLENDER_APP if default_app is None else default_app
+    default_binary = bundle / _BINARY_RELATIVE
+    if _is_executable(default_binary):
+        return default_binary
+    tried.append(str(default_binary))
+
+    path_binary = shutil.which("blender")
+    if path_binary and _is_executable(Path(path_binary)):
+        return Path(path_binary)
+    tried.append(f"PATH ({path_binary})" if path_binary else "blender on PATH")
 
     raise PipelineError(
-        code="finalize.blender_not_found",
+        code=error_code,
         message=f"Blender was not found. Tried: {', '.join(tried)}.",
-        remediation="Set BLENDER_BIN to the Blender executable, or BLENDER_APP to the Blender.app "
-        "bundle, then rerun.",
-        stage="finalize",
+        remediation=(
+            "Set BLENDER_BIN to the Blender executable or BLENDER_APP to the Blender.app bundle "
+            "in the environment or in the project's .claude/settings.local.json env block, "
+            "then rerun."
+        ),
+        stage=stage,
     )
 
 
