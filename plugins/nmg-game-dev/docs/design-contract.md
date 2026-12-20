@@ -125,7 +125,7 @@ What moves an entry between statuses:
 
 ```text
 python -m nmg_game_dev.design sync [--project DIR]
-python -m nmg_game_dev.design scaffold [--project DIR]
+python -m nmg_game_dev.design scaffold [--project DIR] [NAME ...]
 ```
 
 The project root is `--project DIR` when given. Otherwise it is `CLAUDE_PROJECT_DIR` when that is set,
@@ -158,9 +158,13 @@ error <code> <source>: <field> — <message>
 
 ### scaffold
 
-Writes the Godot files for every `region`, `mission`, and `system` entry that is not `orphaned`. It
-writes text files directly into `game/` and never starts Godot or needs an open editor. The project
-must hold `game/project.godot`; otherwise scaffold exits 1 with `design.godot_project_missing`.
+Writes the Godot files for every `region`, `mission`, and `system` entry that is not `orphaned`, or
+only the entries matching the optional `NAME` arguments (exact entry name or asset name; duplicates
+scaffold once). All names are resolved before anything is written; any unknown name or asset entry
+prints `design.unknown_entry` and exits 1 with no files or backlog changes. Unnamed entries print
+no line and keep their status. It writes text files directly into `game/` and never starts Godot or
+needs an open editor. The project must hold `game/project.godot`; otherwise scaffold exits 1 with
+`design.godot_project_missing`.
 
 - A file that already exists is never overwritten.
 - An item whose write fails is reported, and the other items still run.
@@ -173,6 +177,7 @@ created <type> <asset_name>: <file path>
 unchanged <type> <asset_name>: <file path>
 skipped <type> <asset_name>: <source>
 error design.scaffold_failed <asset_name>: <error>
+error design.unknown_entry <name>: <message>
 error design.unknown_reference <asset_name>: <message>
 ```
 
@@ -189,7 +194,7 @@ a file path and a class name.
 | `sync` | 0 | The backlog was written. |
 | `sync` | 1 | A design file has an error, or `docs/design/` is missing. Nothing was written. |
 | `scaffold` | 0 | Every item was created, unchanged, or skipped. |
-| `scaffold` | 1 | At least one item failed with `design.scaffold_failed` or `design.unknown_reference`, and the other items still ran; or `game/project.godot` is missing (`design.godot_project_missing`). |
+| `scaffold` | 1 | An unknown or asset entry name was given (`design.unknown_entry`, nothing written); at least one item failed with `design.scaffold_failed` or `design.unknown_reference`, and the other items still ran; or `game/project.godot` is missing (`design.godot_project_missing`). |
 
 ## 8. Scaffolded files
 
@@ -232,6 +237,7 @@ Sync reports every error it finds. A sync error exits 1 and leaves the backlog u
 | `design.invalid_field` | A field value breaks its rule in section 2, such as an unknown `asset_class`, a `category` that is not PascalCase, an `act` that is not an integer of 1 or more, a region's `terrain` that is not a non-empty string, a system's `template` other than `audio` (for example `template: lights`), or a region's `music` that is not a non-empty string. |
 | `design.duplicate_name` | Two entries derive the same `asset_name`. |
 | `design.invalid_name` | `name` does not yield a valid `asset_name` (section 3). |
+| `design.unknown_entry` | A name passed to `scaffold` matches no backlog entry (by exact entry name or asset name) or matches an asset entry (`character`, `vehicle`, `prop`, `environment`). Scaffold reports every bad name, writes nothing, leaves the backlog unchanged, and exits 1. |
 | `design.unknown_reference` | A `depends_on` name matches no entry, a `region` name matches no `region` entry, or a region's `terrain` names no `environment` entry with `asset_class` `terrain`. Sync reports it, and scaffold reports it for that region. |
 | `design.dir_missing` | `docs/design/` does not exist. Sync exits 1. |
 | `design.scaffold_failed` | Writing the file for one scaffold item failed. The item keeps its status, the other items still run, and scaffold exits 1. |
