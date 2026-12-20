@@ -125,18 +125,28 @@ def default_onboard(root: Path, models_dir: Path | None = None) -> object:
     return run_onboard(root, framework=framework_root(os.environ), models_dir=models_dir)
 
 
-def default_finalize(item: AssetItem, export_root: Path) -> object:
-    from nmg_game_dev.pipeline import finalize
-    from nmg_game_dev.pipeline.request import FinalizeRequest
+def _project_root_for(export_root: Path) -> Path | None:
+    """Infer the consumer root from ``<root>/game/assets`` without following leaf symlinks."""
+    absolute = export_root.expanduser().absolute()
+    if absolute.parts[-len(EXPORT_ROOT.parts) :] == EXPORT_ROOT.parts:
+        return absolute.parents[len(EXPORT_ROOT.parts) - 1]
+    return None
 
-    request = FinalizeRequest.model_validate(
-        {
-            "blend": item.source,
-            "collection": item.name,
-            "category": item.category,
-            "asset_class": item.asset_class,
-            "export_root": export_root,
-        }
+
+def default_finalize(
+    item: AssetItem, export_root: Path, *, project_dir: Path | None = None
+) -> object:
+    from nmg_game_dev.finalize.service import build_request
+    from nmg_game_dev.pipeline import finalize
+
+    root = project_dir if project_dir is not None else _project_root_for(export_root)
+    request = build_request(
+        collection=item.name,
+        category=item.category,
+        asset_class=item.asset_class,
+        export_root=export_root,
+        blend=item.source,
+        root=root,
     )
     return finalize(request)
 
@@ -280,7 +290,10 @@ def _convert_item(root: Path, item: Item, finalize: Finalize, import_wav: Import
     if isinstance(item, AssetItem):
         if item.problem is not None:
             raise item.problem
-        finalize(item, root / EXPORT_ROOT)
+        if finalize is default_finalize:
+            default_finalize(item, root / EXPORT_ROOT, project_dir=root)
+        else:
+            finalize(item, root / EXPORT_ROOT)
     elif isinstance(item, AudioItem):
         import_wav(root, item)
 
