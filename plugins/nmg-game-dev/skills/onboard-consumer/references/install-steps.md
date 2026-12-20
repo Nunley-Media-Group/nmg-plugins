@@ -13,6 +13,7 @@ item with the framework copy, reports `drift` when it differs, and leaves it unc
 | `--game-dir` is a relative folder inside the consumer | `onboard.game_dir_invalid` |
 | `--models-dir`, or `TEXTURE_GEN_MODELS_DIR` (unless `--skip-local-models`) | `onboard.models_dir_missing` |
 | `--providers` JSON or file path is valid when supplied | `providers.config_invalid`, `providers.unknown_role`, `providers.unknown_provider` |
+| `nmg-onboard.json` `autostart_hooks` is a boolean (`true` or `false`) when present | `onboard.config_invalid` |
 | Framework sources present (Blender start script, asset contract, design contract, hook template, Godot add-on `plugin.cfg`, Blender manifest) | `onboard.framework_incomplete` |
 | `git` on PATH | `onboard.git_missing` |
 | `git-lfs` on PATH | `onboard.git_lfs_missing` |
@@ -24,8 +25,8 @@ item with the framework copy, reports `drift` when it differs, and leaves it unc
 | Step | Consumer path | Action | Drift-checked |
 |------|---------------|--------|---------------|
 | `scripts/start-blender-mcp.sh` | `scripts/start-blender-mcp.sh` | Copy the framework script; keep the executable bit | Yes |
-| `settings_hooks` | `.claude/settings.json` | Append each template SessionStart hook whose `command` is not already present. The template has only the Blender hook. Other keys are kept. | No (merge only) |
-| `antigravity_hooks` | `.agents/hooks.json` | Append each Antigravity template SessionStart hook whose `command` is not already present (`bash "../scripts/start-blender-mcp.sh"`). | No (merge only) |
+| `settings_hooks` | `.claude/settings.json` | By default, append each template SessionStart hook whose `command` is not already present (the template has only the Blender hook) and raise its timeout if lower. When opted out (`--no-autostart-hooks` or `"autostart_hooks": false` in `nmg-onboard.json`), remove only the framework's exact `start-blender-mcp.sh` hook (`refreshed`) or report `skipped` if absent without modifying the file. Pass `--autostart-hooks` to clear the opt-out and restore the hook. Other keys and hooks are kept. | No (merge or opt-out removal) |
+| `antigravity_hooks` | `.agents/hooks.json` | By default, append each Antigravity template SessionStart hook whose `command` is not already present (`bash "../scripts/start-blender-mcp.sh"`). Respects the same `nmg-onboard.json` `autostart_hooks` opt-out. | No (merge or opt-out removal) |
 | `asset_contract` | `docs/nmg-game-dev/asset-contract.md` | Copy `docs/asset-contract.md` | Yes |
 | `design_contract` | `docs/nmg-game-dev/design-contract.md` | Copy `docs/design-contract.md` | Yes |
 | `design_dir` | `docs/design/` | Create the directory when absent. An existing directory is reported as is; its contents are never listed or changed. | No (directory only) |
@@ -55,6 +56,7 @@ item with the framework copy, reports `drift` when it differs, and leaves it unc
 - `.env`: onboarding never asks for, creates, or writes the project `.env`. The optional Meshy key (`MESHY_API_KEY=`) is the developer's to add; `gitignore_env` only keeps that file out of git.
 - `docs/design/` contents: the design docs are the consumer's. Onboarding creates the directory and nothing inside it.
 - `nmg-budgets.json`: the consumer owns it. Onboarding never reads, writes, or reports it.
+- `nmg-onboard.json`: only written or updated when `--no-autostart-hooks` or `--autostart-hooks` is explicitly passed; version-controlled so clones, re-runs, and `/convert-to-godot` respect `"autostart_hooks": false`. To start Blender on demand when opted out, run `scripts/start-blender-mcp.sh` before the first Blender MCP use.
 - Any settings value whose name ends in `_API_KEY`.
 - `SourceArt/Textures/Generated/`: generated textures are created by the texture commands, not by onboarding.
 - Godot itself and ffmpeg: onboarding only reports whether they are installed.

@@ -72,10 +72,15 @@ from the previous engine target to Godot, use `/convert-to-godot`, which runs th
    and stop.
 
 3. **Run the install.** From the consumer root:
-   `uv run --project "${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-<plugin-root>}}" python -m nmg_game_dev.onboard install --consumer "${PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-.}}" [--providers '<json>' | --providers <path>] [--skip-local-models | --models-dir <models dir>]`
+   `uv run --project "${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-<plugin-root>}}" python -m nmg_game_dev.onboard install --consumer "${PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-.}}" [--providers '<json>' | --providers <path>] [--skip-local-models | --models-dir <models dir>] [--no-autostart-hooks | --autostart-hooks]`
    The Godot project lives in `game/` (`game/project.godot`). Add `--game-dir <folder>` only when the
-   project keeps it somewhere else. The detailed copy, link, and merge rules are in
-   `references/install-steps.md`.
+   project keeps it somewhere else. Pass `--no-autostart-hooks` to opt out of the Blender
+   SessionStart autostart hook (saves `"autostart_hooks": false` in version-controlled
+   `nmg-onboard.json`, removes only the framework's exact `start-blender-mcp.sh` hook from
+   `.claude/settings.json` and `.agents/hooks.json`, and keeps it off on later onboard and
+   `/convert-to-godot` runs; run `scripts/start-blender-mcp.sh` manually before the first Blender
+   MCP use). Pass `--autostart-hooks` to clear the opt-out and restore the hook. The detailed copy,
+   link, and merge rules are in `references/install-steps.md`.
 
 4. **Relay the report.** Each step prints one line: `<status> <step>: <detail>`. Statuses are
    `installed`, `unchanged`, `drift`, `refreshed`, `conflict`, and `skipped`. Show every line. For each
@@ -85,6 +90,10 @@ from the previous engine target to Godot, use `/convert-to-godot`, which runs th
    remediation is the secret-scan line to add to that hook. Relay that line exactly; the developer
    adds it and re-runs. `skipped` means the step does not apply here or a tool is missing. It is not
    an error:
+   - `settings_hooks` and `antigravity_hooks` are skipped when `nmg-onboard.json` sets
+     `"autostart_hooks": false` (and `refreshed` when `--no-autostart-hooks` removes the existing
+     hook). Start Blender on demand by running `scripts/start-blender-mcp.sh` before the first
+     Blender MCP use.
    - `texture_models`, `texture_env`, and `texture_env_local` are skipped when `--skip-local-models`
      is passed.
    - `git_lfs_hooks` and `precommit_hook` are skipped in a folder that is not a git work tree, so
@@ -113,6 +122,9 @@ from the previous engine target to Godot, use `/convert-to-godot`, which runs th
 
 ## Failure modes and remediation
 
+- `onboard.config_invalid` → `nmg-onboard.json` is unreadable, not a JSON object, or sets
+  `autostart_hooks` to a non-boolean value. Set `autostart_hooks` to `true` or `false` (or remove
+  the key/file to restore the default `true`), then re-run. `.claude/settings.json` is unchanged.
 - `onboard.game_dir_invalid` → `--game-dir` must be a relative folder inside the consumer, such as
   `game`.
 - `onboard.models_dir_missing` → choose a volume (flow step 2) and re-run with `--models-dir`, or
