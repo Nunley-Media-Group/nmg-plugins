@@ -15,12 +15,13 @@ on a missing tool.
 from __future__ import annotations
 
 import json
-import os
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Final
 
+from nmg_game_dev.audio.errors import AudioError
+from nmg_game_dev.audio.ffmpeg import check_encoders, resolve_ffmpeg
 from nmg_game_dev.godot.binary import DEFAULT_GODOT_APP_BINARY, resolve_godot
 from nmg_game_dev.godot.presets import render_export_presets
 from nmg_game_dev.godot.project import (
@@ -31,7 +32,8 @@ from nmg_game_dev.godot.project import (
     render_config,
 )
 from nmg_game_dev.godot.textures import VRAM_FORMAT_KEYS
-from nmg_game_dev.onboard.commands import Which
+from nmg_game_dev.onboard.commands import CommandResult, Runner, Which, default_run
+from nmg_game_dev.onboard.errors import OnboardError
 from nmg_game_dev.onboard.report import REFRESH_REMEDIATION, StepResult
 from nmg_game_dev.pipeline.errors import PipelineError
 
@@ -227,12 +229,35 @@ def find_godot(
     return StepResult(name, "unchanged", f"found at {path}")
 
 
-def find_ffmpeg(name: str, env: Mapping[str, str], which: Which) -> StepResult:
-    """Report ffmpeg (``FFMPEG_BIN``, then PATH) as found or missing."""
-    override = env.get("FFMPEG_BIN", "")
-    if override and Path(override).is_file() and os.access(override, os.X_OK):
-        return StepResult(name, "unchanged", f"found at {override}")
-    on_path = which("ffmpeg")
-    if on_path:
-        return StepResult(name, "unchanged", f"found at {on_path}")
-    return StepResult(name, "skipped", "ffmpeg was not found", FFMPEG_REMEDIATION)
+class _RunnerAdapter:
+    """Adapt onboarding's ``Runner`` callable to ``FfmpegRunner`` for encoder checks."""
+
+    def __init__(self, binary: Path, run: Runner) -> None:
+        self._binary = binary
+        self._run = run
+
+    def run(self, args: Sequence[str]) -> CommandResult:
+        return self._run([str(self._binary), *args], None)
+
+
+def find_ffmpeg(
+    name: str,
+    env: Mapping[str, str],
+    which: Which,
+    *,
+    run: Runner = default_run,
+) -> StepResult:
+    """Report ffmpeg (``FFMPEG_BIN``, then PATH) as found, missing, or lacking required encoders.
+
+    Missing ffmpeg stays ``skipped``. A resolved ffmpeg that cannot encode ``libvorbis`` fails with
+    ``OnboardError("audio.encoder_missing", ...)``.
+    """
+    try:
+        path = resolve_ffmpeg(env, which)
+    except AudioError:
+        return StepResult(name, "skipped", "ffmpeg was not found", FFMPEG_REMEDIATION)
+    try:
+        check_encoders(_RunnerAdapter(path, run), binary=path)
+    except AudioError as error:
+        raise OnboardError(error.code, error.message, error.remediation) from error
+    return StepResult(name, "unchanged", f"found at {path}")

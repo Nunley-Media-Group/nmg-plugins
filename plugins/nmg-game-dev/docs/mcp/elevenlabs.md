@@ -309,6 +309,7 @@ it. `refinish` does the same from the stored WAV.
 | `audio.unknown_sound` | `refinish` was asked for a name with no entry in `audio.json`, or the entry's stored WAV is missing | Pass a name that `audio.json` lists, or run `refinish --all`. Import the sound again if its stored WAV is gone |
 | `audio.decode_failed` | The file could not be decoded. No partial WAV is left behind | Re-export the file, check that it is not truncated, then import again |
 | `audio.ffmpeg_not_found` | A music import found no ffmpeg at `FFMPEG_BIN` or on `PATH`. Nothing was written under `game/` | Install ffmpeg or set `FFMPEG_BIN` to its executable |
+| `audio.encoder_missing` | Onboarding or `/convert-to-godot` preflight found an ffmpeg build without required encoder(s) (currently `libvorbis`) | Run `brew install ffmpeg-full` and set `FFMPEG_BIN=/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg` (`ffmpeg-full` is keg-only, not on `PATH`) |
 | `audio.import_failed` | The headless Godot import reported an error, or the probe did not find the expected stream class or loop setting. The stored WAV is kept | Read the error in the message, run `godot --headless --path game --import` to see the full output, then import again |
 | `godot.not_found` | Returned as the `warning` above, not as an error | Install Godot 4 (latest stable) or set `GODOT_BIN` to its executable |
 

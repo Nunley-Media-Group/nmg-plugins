@@ -248,11 +248,23 @@ def default_list_collections(blend: Path) -> frozenset[str]:
     return frozenset()
 
 
-def default_preflight() -> object:
+def default_preflight(*, has_music: bool = False) -> object:
+    from nmg_game_dev.audio.errors import AudioError
+    from nmg_game_dev.audio.ffmpeg import SubprocessFfmpegRunner, check_encoders, resolve_ffmpeg
     from nmg_game_dev.godot.binary import resolve_godot
     from nmg_game_dev.pipeline.blender_proc import resolve_blender
 
-    return (resolve_godot(), resolve_blender())
+    godot = resolve_godot()
+    blender = resolve_blender()
+    if has_music:
+        try:
+            ffmpeg = resolve_ffmpeg()
+        except AudioError as error:
+            if error.code != "audio.ffmpeg_not_found":
+                raise
+        else:
+            check_encoders(SubprocessFfmpegRunner(ffmpeg), binary=ffmpeg)
+    return (godot, blender)
 
 
 # --- Guards -------------------------------------------------------------------------------------
@@ -499,8 +511,12 @@ def run_convert(
     root = root.expanduser().resolve()
     state = load_state(root)
     _guard(root, git, resume=state is not None)
-    preflight()
     plan = _resumed_plan(discover(root, list_collections=list_collections), state)
+    has_music = any(item.kind == "Music" for item in plan.audio)
+    if preflight is default_preflight:
+        default_preflight(has_music=has_music)
+    else:
+        preflight()
     done = set() if state is None else set(state.done)
     pending = [item for item in plan.items if item.key not in done]
     result = ConvertResult(plan=plan, dry_run=dry_run)

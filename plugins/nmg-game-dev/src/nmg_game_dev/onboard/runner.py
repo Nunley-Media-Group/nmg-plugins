@@ -326,7 +326,7 @@ def run_onboard(
         )
     )
     results.append(find_godot("godot_binary", env_map, which, default_app=godot_app))
-    results.append(find_ffmpeg("ffmpeg_binary", env_map, which))
+    results.append(find_ffmpeg("ffmpeg_binary", env_map, which, run=run))
     results.append(link_addon(framework, _extensions_dir(env_map), refresh=refresh))
     if models_root is None:
         reason = "skipped local mflux models (--skip-local-models)"

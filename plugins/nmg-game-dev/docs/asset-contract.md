@@ -538,3 +538,4 @@ needs an open editor.
 | `finalize.clip_loop_invalid` | An action's `nmg_loop` property or a library clip's `loop` field is not a boolean. Nothing was written. | Set `nmg_loop` / `loop` to a boolean (`true` or `false`) or remove it, then rerun finalize. |
 | `import_anims.failed` | The clip import or its probe failed. | Run `godot --headless --path game --import` and read its errors, confirm the clip `.glb` files exist, then rerun `import_anims`. |
 | `audio.ffmpeg_not_found` | A music import found no ffmpeg at `FFMPEG_BIN` or on `PATH`. Nothing was written under `game/`. | Install ffmpeg or set `FFMPEG_BIN` to its executable. |
+| `audio.encoder_missing` | Onboarding or `/convert-to-godot` preflight found an ffmpeg build missing required encoder(s) (currently `libvorbis`). | Run `brew install ffmpeg-full` and set `FFMPEG_BIN=/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg` (`ffmpeg-full` is keg-only, not on `PATH`). |

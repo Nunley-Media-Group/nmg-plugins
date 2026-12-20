@@ -176,7 +176,11 @@ add `MESHY_API_KEY=<key>` to the project's `.env`. Onboarding adds `.env` to you
 Sound effects and music are optional. The official ElevenLabs MCP server generates them, and you run
 it yourself with your own key. Onboarding asks for no key and installs no ElevenLabs server. To bring
 a saved file into Godot, call `import_audio`. Music is encoded to Ogg Vorbis with ffmpeg, so
-install ffmpeg (or set `FFMPEG_BIN`) before you import music. See [docs/mcp/elevenlabs.md](../mcp/elevenlabs.md).
+install ffmpeg with `libvorbis` (on Homebrew, `brew install ffmpeg-full` and set
+`FFMPEG_BIN=/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg`, since `ffmpeg-full` is keg-only and the
+default `ffmpeg` formula omits `libvorbis`) before you import music. Onboarding and
+`/convert-to-godot` check `ffmpeg -encoders` and fail with `audio.encoder_missing` if `libvorbis`
+is missing. See [docs/mcp/elevenlabs.md](../mcp/elevenlabs.md).
 
 ## Reference
 
