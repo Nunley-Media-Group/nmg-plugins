@@ -206,7 +206,8 @@ add-on's `res://addons/nmg_game_dev/nmg_variant_scene.gd`) named `<Name>` whose 
 variant-free `res://assets/<Category>/<Name>/<Name>.tscn`, where `<Category>` and `<Name>` are the
 terrain entry's. At run time it loads the variant `NmgAssets.resolve_variant_path` picks (Mobile on
 mobile and web, Desktop elsewhere), so the region never hard-links a `Desktop/` or `Mobile/` path
-that an export preset drops. It gets no flat plane. A region without `terrain`, or whose terrain
+that an export preset drops. Scripts that need the loaded scene can connect to or `await` its
+`instance_loaded(node)` signal before the node is ready, or call `get_instance()` after loading. It gets no flat plane. A region without `terrain`, or whose terrain
 scene does not exist yet, gets the flat ground: a `MeshInstance3D` with a 200 m `PlaneMesh` and a `StaticBody3D` with a
 `BoxShape3D`.
 
