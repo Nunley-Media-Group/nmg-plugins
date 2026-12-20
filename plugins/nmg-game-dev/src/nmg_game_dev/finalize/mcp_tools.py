@@ -22,6 +22,9 @@ from nmg_game_dev.audio import import_audio as _import_audio
 from nmg_game_dev.audio import paths as audio_paths
 from nmg_game_dev.audio.tables import refresh_tables
 from nmg_game_dev.design.paths import project_root as _project_root
+from nmg_game_dev.gemini.audio import ClientFactory
+from nmg_game_dev.gemini.audio import generate_music as _generate_gemini_music
+from nmg_game_dev.gemini.audio import generate_speech as _generate_gemini_speech
 from nmg_game_dev.godot.material_variants import list_material_variants as list_variants
 from nmg_game_dev.godot.project import require_project
 from nmg_game_dev.godot.runner import GodotRunner
@@ -362,6 +365,74 @@ def get_provider_config(project: str | None = None) -> dict[str, Any]:
     """
     try:
         return load_providers(Path(project) if project else None).as_json()
+    except PipelineError as error:
+        return {"error": error_dict(error)}
+
+
+def generate_gemini_music(
+    prompt: str,
+    *,
+    model: str | None = None,
+    instrumental: bool = True,
+    lyrics: str | None = None,
+    output_format: str = "wav",
+    output: str | None = None,
+    name: str | None = None,
+    generations_count: int = 1,
+    project: str | None = None,
+    env: Mapping[str, str] | None = None,
+    client: Any | None = None,
+    client_factory: ClientFactory | None = None,
+) -> dict[str, Any]:
+    """Generate one Lyria 4 music track via the native Gemini API (``v1beta``, #342)."""
+    try:
+        return _generate_gemini_music(
+            prompt,
+            model=model,
+            instrumental=instrumental,
+            lyrics=lyrics,
+            output_format=output_format,
+            output=output,
+            name=name,
+            generations_count=generations_count,
+            root=project,
+            env=env,
+            client=client,
+            client_factory=client_factory,
+        )
+    except PipelineError as error:
+        return {"error": error_dict(error)}
+
+
+def generate_gemini_speech(
+    text: str,
+    *,
+    model: str | None = None,
+    voice: str | None = None,
+    style: str | None = None,
+    output: str | None = None,
+    name: str | None = None,
+    generations_count: int = 1,
+    project: str | None = None,
+    env: Mapping[str, str] | None = None,
+    client: Any | None = None,
+    client_factory: ClientFactory | None = None,
+) -> dict[str, Any]:
+    """Generate one Gemini TTS speech clip (``.wav``) via the native Gemini API (#342)."""
+    try:
+        return _generate_gemini_speech(
+            text,
+            model=model,
+            voice=voice,
+            style=style,
+            output=output,
+            name=name,
+            generations_count=generations_count,
+            root=project,
+            env=env,
+            client=client,
+            client_factory=client_factory,
+        )
     except PipelineError as error:
         return {"error": error_dict(error)}
 

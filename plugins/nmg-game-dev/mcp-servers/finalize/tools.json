@@ -174,6 +174,43 @@
         },
         "required": []
       }
+    },
+    {
+      "name": "generate_gemini_music",
+      "description": "Generate strictly one music take via native Gemini API Lyria 4 (api_version=v1beta, 300s timeout) using GEMINI_API_KEY from env or git-ignored <project>/.env. Instrumental by default unless instrumental=false with user-supplied lyrics verbatim. Never auto-retries on failure or HTTP 429 (gemini.credits_depleted). Saves 48 kHz WAV or MP3 for import_audio(kind='music'). Returns {provider, model, role, output, format, mime_type, bytes, instrumental, generations_count, api_version}, or an error object.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {"type": "string", "description": "Brief-faithful music prompt built only from the request and design docs."},
+          "model": {"type": ["string", "null"], "enum": ["lyria-4", null], "description": "Lyria model id (defaults to nmg-providers.json options.lyria.model or lyria-4)."},
+          "instrumental": {"type": "boolean", "default": true, "description": "Keep true unless the developer explicitly requested vocals and supplied lyrics."},
+          "lyrics": {"type": ["string", "null"], "description": "User-supplied lyrics verbatim (only allowed when instrumental is false)."},
+          "output_format": {"type": "string", "enum": ["wav", "mp3"], "default": "wav", "description": "Output format (48 kHz WAV or MP3)."},
+          "output": {"type": ["string", "null"], "description": "Optional output file path (defaults to a scratch temp directory)."},
+          "name": {"type": ["string", "null"], "pattern": "^[A-Z][A-Za-z0-9]*$", "description": "Optional PascalCase stem for the output filename."},
+          "generations_count": {"type": "integer", "enum": [1], "default": 1, "description": "Strictly 1 take per call."},
+          "project": {"type": ["string", "null"], "description": "Consumer project root for .env and nmg-providers.json."}
+        },
+        "required": ["prompt"]
+      }
+    },
+    {
+      "name": "generate_gemini_speech",
+      "description": "Generate strictly one speech take via native Gemini 3.8 Flash TTS (api_version=v1beta) using GEMINI_API_KEY from env or git-ignored <project>/.env. Supports optional voice/style controls and inline vocal tags like <laugh> and <sigh>. Never auto-retries on failure or HTTP 429 (gemini.credits_depleted). Saves a .wav file for import_audio(kind='sfx'). Returns {provider, model, role, output, format, mime_type, bytes, voice, style, generations_count, api_version}, or an error object.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {"type": "string", "description": "Dialogue text to synthesize; inline vocal tags such as <laugh> and <sigh> are preserved."},
+          "model": {"type": ["string", "null"], "enum": ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", null], "description": "Gemini TTS model id (defaults to nmg-providers.json options.gemini-tts.model or gemini-3.8-flash-tts)."},
+          "voice": {"type": ["string", "null"], "description": "Optional prebuilt voice name (e.g. Kore, Puck, Aoede)."},
+          "style": {"type": ["string", "null"], "description": "Optional sustained delivery style direction."},
+          "output": {"type": ["string", "null"], "description": "Optional output .wav path (defaults to a scratch temp directory)."},
+          "name": {"type": ["string", "null"], "pattern": "^[A-Z][A-Za-z0-9]*$", "description": "Optional PascalCase stem for the output filename."},
+          "generations_count": {"type": "integer", "enum": [1], "default": 1, "description": "Strictly 1 take per call."},
+          "project": {"type": ["string", "null"], "description": "Consumer project root for .env and nmg-providers.json."}
+        },
+        "required": ["text"]
+      }
     }
   ]
 }
