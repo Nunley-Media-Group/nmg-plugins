@@ -143,6 +143,7 @@ def bake_builtin_clip(armature: bpy.types.Object, clip: ClipDef) -> dict[str, An
         "frame_end": end,
         "frame_count": end - start + 1,
         "fps": fps,
+        "loop": bool(clip.loop),
         "source": {
             "library": BUILTIN_LIBRARY,
             "file": None,
@@ -226,7 +227,7 @@ def bake_clip(armature: bpy.types.Object, library: Library, clip: LibraryClip) -
         _discard(imported_objects, imported_actions)
 
     _install(armature, action, clip.name)
-    provenance = {
+    provenance: dict[str, Any] = {
         "name": clip.name,
         "frame_start": start,
         "frame_end": end,
@@ -239,6 +240,8 @@ def bake_clip(armature: bpy.types.Object, library: Library, clip: LibraryClip) -
             "skeleton": library.skeleton,
         },
     }
+    if clip.loop is not None:
+        provenance["loop"] = clip.loop
     stored = json.loads(armature.get(_PROVENANCE_KEY, "{}"))
     stored[clip.name] = provenance
     armature[_PROVENANCE_KEY] = json.dumps(stored, sort_keys=True)

@@ -71,6 +71,7 @@ class LibraryClip:
     frame_start: int | None
     frame_end: int | None
     sha256: str
+    loop: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -186,6 +187,7 @@ def _load_clip(directory: Path, entry: dict[str, Any]) -> LibraryClip:
     frame_end = _optional_frame(entry, "frame_end", name)
     if frame_start is not None and frame_end is not None and frame_start > frame_end:
         raise _invalid(f"Clip '{name}' has frame_start after frame_end.")
+    loop = _optional_loop(entry, name)
 
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     return LibraryClip(
@@ -195,7 +197,22 @@ def _load_clip(directory: Path, entry: dict[str, Any]) -> LibraryClip:
         frame_start=frame_start,
         frame_end=frame_end,
         sha256=digest,
+        loop=loop,
     )
+
+
+def _optional_loop(entry: dict[str, Any], clip_name: str) -> bool | None:
+    if "loop" not in entry or entry["loop"] is None:
+        return None
+    value = entry["loop"]
+    if not isinstance(value, bool):
+        raise RigError(
+            STATUS_FALLBACK,
+            "finalize.clip_loop_invalid",
+            f"Clip '{clip_name}' loop must be a boolean (got {value!r}).",
+            "Set loop to true or false (or omit it) in library.json, then rerun.",
+        )
+    return value
 
 
 def _optional_frame(entry: dict[str, Any], key: str, clip_name: str) -> int | None:

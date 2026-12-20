@@ -52,7 +52,7 @@
       "name": "nmg-game-dev",
       "displayName": "NMG Game Dev",
       "description": "Blender-first, Godot-shipped content pipeline for NMG games: skills, MCP servers, a Blender add-on and a Godot add-on, through export, signing and shipping.",
-      "version": "0.50.2",
+      "version": "0.51.0",
       "category": "development",
       "keywords": [
         "game-dev",
@@ -70,7 +70,7 @@
       "upstream": {
         "url": "https://github.com/Nunley-Media-Group/nmg-game-dev.git",
         "ref": "main",
-        "sha": "47bcd1b208a4157e048a92b544b0547bbefad4d5"
+        "sha": "cda3266ae0f5bd2561dadd9800e6696b05a89f58"
       },
       "include": [
         "VERSION",

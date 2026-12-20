@@ -5,10 +5,11 @@
 #   {"clips": [{"name": "Walk", "path": "res://.../Animations/A_<Name>_Walk.glb", "fps": 30.0}],
 #    "skeletons": ["res://.../Desktop/<Name>.glb", ...]}
 # Prints exactly one line:
-#   NMG_RESULT {"clips": {"Walk": {"animation", "frame_count", "bones"}},
+#   NMG_RESULT {"clips": {"Walk": {"animation", "frame_count", "loop_mode", "bones"}},
 #               "skeletons": {"<glb>": {"found", "bones"}}}
 # Each clip loads as the AnimationLibrary the animation_library importer produced. animation is its
-# first animation's name, frame_count is round(length * fps), and bones lists the bone names its
+# first animation's name, frame_count is round(length * fps), loop_mode is animation.loop_mode
+# (0 = LOOP_NONE, 1 = LOOP_LINEAR, 2 = LOOP_PINGPONG), and bones lists the bone names its
 # tracks drive (the subname after ":" in each track path). A clip that does not load is omitted.
 # Each skeleton entry reports whether the scene loaded and the bone names of its Skeleton3D nodes.
 extends SceneTree
@@ -58,6 +59,7 @@ func _measure_clip(path: String, fps: float) -> Dictionary:
 	return {
 		"animation": String(names[0]),
 		"frame_count": roundi(animation.length * fps),
+		"loop_mode": animation.loop_mode,
 		"bones": bones,
 	}
 
