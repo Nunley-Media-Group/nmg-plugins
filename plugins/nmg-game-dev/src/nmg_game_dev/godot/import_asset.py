@@ -33,7 +33,13 @@ from .collision import (
 from .material_variants import plan_variant_materials, sidecar_entries, write_planned
 from .project import res_path
 from .runner import GodotRunner, import_project, run_probe
-from .textures import apply_variant_textures, ensure_vram_format_keys
+from .textures import (
+    apply_variant_textures,
+    check_expected_textures,
+    ensure_vram_format_keys,
+    remove_extracted_copies,
+    verify_mesh_textures,
+)
 
 VARIANTS: Final = ("Desktop", "Mobile")
 ASSET_SIDECAR: Final = "nmg-asset.json"
@@ -58,7 +64,8 @@ def import_variants(
 ) -> dict[str, dict[str, Any]]:
     """Import and verify both variants.
 
-    Returns ``{Desktop|Mobile: {resource_path, meshes, material_variants, collision}}``.
+    Returns ``{Desktop|Mobile: {resource_path, meshes, material_variants, collision,
+    textures, removed_files}}``.
 
     ``variant_dirs`` maps ``Desktop`` and ``Mobile`` to their export folders inside ``project``.
     ``sidecar`` is the parsed ``nmg-variants.json`` (its ``material_variants`` lists are used).
@@ -68,6 +75,7 @@ def import_variants(
     expected: dict[str, list[dict[str, Any]]] = {}
     planned: dict[str, list[tuple[Path, str]]] = {}
     classes: dict[str, str | None] = {}
+    expected_textures: dict[str, dict[str, dict[str, str]]] = {}
     for variant in VARIANTS:
         folder = variant_dirs[variant]
         expected[variant], classes[variant] = _expected_variant(folder / ASSET_SIDECAR, variant)
@@ -79,12 +87,17 @@ def import_variants(
                 remediation="Rerun the export step so both variants hold <Name>.glb.",
                 stage=_STAGE,
             )
+        expected_textures[variant] = check_expected_textures(variant, folder, glb)
         planned[variant] = plan_variant_materials(
             project, folder, name, sidecar_entries(sidecar or {}, variant)
         )
     resolved_class = _resolve_asset_class(asset_class, sidecar, classes)
     rule = collision_rule_for(resolved_class)
     # Both variants are valid: only now does anything in the project change.
+    removed = {
+        variant: remove_extracted_copies(project, variant_dirs[variant], f"{name}.glb")
+        for variant in VARIANTS
+    }
     materials = {
         variant: [
             res_path(project, path)
@@ -122,6 +135,14 @@ def import_variants(
         )
         measured = _measured_meshes(probe, variant)
         compare_meshes(variant, expected[variant], measured)
+        measured_materials = _measured_materials(probe, variant)
+        textures_summary = verify_mesh_textures(
+            variant,
+            variant_dirs[variant],
+            expected_textures[variant],
+            measured_materials,
+            project,
+        )
         collision = _measured_collision(probe, variant)
         collision_summary = verify_collision(variant, expected[variant], collision, rule)
         results[variant] = {
@@ -129,6 +150,8 @@ def import_variants(
             "meshes": measured,
             "material_variants": materials[variant],
             "collision": collision_summary,
+            "textures": textures_summary,
+            "removed_files": removed[variant],
         }
     return results
 
@@ -228,6 +251,48 @@ def _measured_meshes(probe: Mapping[str, Any], variant: str) -> list[dict[str, A
             stage=_STAGE,
         )
     return [_mesh_record(item, f"the {variant} probe") for item in cast(list[object], meshes)]
+
+
+def _measured_materials(probe: Mapping[str, Any], variant: str) -> dict[str, list[dict[str, Any]]]:
+    raw_meshes = probe.get("meshes")
+    if not isinstance(raw_meshes, list):
+        return {}
+    by_mesh: dict[str, list[dict[str, Any]]] = {}
+    for item in cast(list[object], raw_meshes):
+        if not isinstance(item, dict):
+            continue
+        entry = cast(dict[str, Any], item)
+        mesh_name = str(entry.get("name", ""))
+        raw_mats = entry.get("materials")
+        if raw_mats is None:
+            by_mesh[mesh_name] = []
+            continue
+        if not isinstance(raw_mats, list):
+            raise _malformed(f"the {variant} probe", f"mesh {mesh_name} materials is not a list")
+        cleaned: list[dict[str, Any]] = []
+        for mat in cast(list[object], raw_mats):
+            if not isinstance(mat, dict):
+                raise _malformed(
+                    f"the {variant} probe", f"mesh {mesh_name} has a non-object material entry"
+                )
+            mat_dict = cast(dict[str, Any], mat)
+            textures = mat_dict.get("textures")
+            if not isinstance(textures, dict):
+                raise _malformed(
+                    f"the {variant} probe", f"mesh {mesh_name} material lacks textures object"
+                )
+            cleaned.append(
+                {
+                    "surface": int(mat_dict.get("surface", len(cleaned))),
+                    "name": str(mat_dict.get("name", "")),
+                    "textures": {
+                        str(slot): str(path) if path is not None else ""
+                        for slot, path in textures.items()
+                    },
+                }
+            )
+        by_mesh[mesh_name] = cleaned
+    return by_mesh
 
 
 def _measured_collision(probe: Mapping[str, Any], variant: str) -> list[dict[str, str]]:

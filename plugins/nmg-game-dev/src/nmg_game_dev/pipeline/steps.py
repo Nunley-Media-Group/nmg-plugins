@@ -67,6 +67,10 @@ _ANIM_LOOP_VERSION: Final = "1"
 # carries it, so assets imported before VRAM texture settings (#329) rerun import_godot without
 # moving _STEP_VERSION or invalidating earlier Blender steps.
 _TEXTURE_SETTINGS_VERSION: Final = "1"
+# Mirrors EXTERNAL_TEXTURES_VERSION in nmg_game_dev/godot/textures.py and the add-on's
+# variants_core/glb_images.py. Both export and import_godot carry it, so assets finalized before
+# external-URI GLB textures (#332) re-export and re-import without moving _STEP_VERSION.
+_EXTERNAL_TEXTURES_VERSION: Final = "1"
 _REPO_ROOT: Final = Path(__file__).resolve().parents[3]
 _BUDGET_TABLE: Final = (
     _REPO_ROOT / "plugins" / "nmg-game-dev-blender-addon" / "utils" / "budgets.py"
@@ -264,6 +268,7 @@ def settings_hash(step: StepName, request: FinalizeRequest, budgets: str) -> str
             "category": request.category,
             "asset_class": request.asset_class,
             "export_root": str(request.export_root),
+            "external_textures_version": _EXTERNAL_TEXTURES_VERSION,
         }
         settings["material_variants"] = material_variants_fingerprint(
             request.material_variants_path
@@ -278,6 +283,7 @@ def settings_hash(step: StepName, request: FinalizeRequest, budgets: str) -> str
             "export_root": str(request.export_root),
             "collision_version": _COLLISION_VERSION,
             "texture_settings_version": _TEXTURE_SETTINGS_VERSION,
+            "external_textures_version": _EXTERNAL_TEXTURES_VERSION,
         }
         settings["material_variants"] = material_variants_fingerprint(
             request.material_variants_path

@@ -3,7 +3,8 @@
 # Run as: godot --headless --path <project> -s <this script> -- <params.json>
 # Params: {"glb": "res://assets/<Category>/<Name>/<Variant>/<Name>.glb"}
 # Prints exactly one line:
-#   NMG_RESULT {"meshes": [{"name", "tris", "material_slots", "bounds": {"min", "max"}}],
+#   NMG_RESULT {"meshes": [{"name", "tris", "material_slots", "bounds": {"min", "max"},
+#                           "materials": [{"surface", "name", "textures": {slot: res_path}}]}],
 #               "collision": [{"mesh", "body_type", "shape_type"}]}
 # tris is the sum over surfaces of index count / 3 (vertex count / 3 without indices). bounds is
 # each mesh's AABB transformed into the scene root's space, in metres. collision lists every
@@ -53,6 +54,7 @@ func _walk(node: Node, parent_xform: Transform3D, meshes: Array, collision: Arra
 				"min": [box.position.x, box.position.y, box.position.z],
 				"max": [box.end.x, box.end.y, box.end.z],
 			},
+			"materials": _materials(mesh),
 		})
 		for child in node.get_children():
 			if child is CollisionObject3D:
@@ -75,6 +77,33 @@ func _collect_shapes(body: Node, owner_mesh: String, collision: Array) -> void:
 				"body_type": body.get_class(),
 				"shape_type": shape_type,
 			})
+
+
+func _materials(mesh: Mesh) -> Array:
+	var result: Array = []
+	for surface in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(surface)
+		var mat_name := mat.resource_name if mat != null else ""
+		var textures := {}
+		if mat is BaseMaterial3D:
+			var std := mat as BaseMaterial3D
+			_record_texture(textures, "albedo", std.albedo_texture)
+			_record_texture(textures, "normal", std.normal_texture)
+			_record_texture(textures, "roughness", std.roughness_texture)
+			_record_texture(textures, "metallic", std.metallic_texture)
+			_record_texture(textures, "ao", std.ao_texture)
+			_record_texture(textures, "orm", std.orm_texture)
+		result.append({
+			"surface": surface,
+			"name": mat_name,
+			"textures": textures,
+		})
+	return result
+
+
+func _record_texture(out: Dictionary, slot: String, tex: Texture2D) -> void:
+	if tex != null:
+		out[slot] = tex.resource_path
 
 
 func _triangles(mesh: Mesh) -> int:

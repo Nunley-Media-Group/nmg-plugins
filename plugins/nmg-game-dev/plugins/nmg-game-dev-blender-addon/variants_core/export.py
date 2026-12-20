@@ -22,6 +22,7 @@ from .assets import (
     mobile_collection_name,
     require_armature_name_free,
 )
+from .glb_images import externalize_glb_images
 from .meshes import evaluated_mesh
 from .rest_pose import rest_pose
 from .textures import source_images, write_png
@@ -103,6 +104,7 @@ def export_variants(collection_name: str, category: str, export_root: str) -> di
             desktop_meshes = mesh_records(desktop_objects)
             _select_only(desktop_objects)
             bpy.ops.export_scene.gltf(filepath=str(desktop_glb), **options)
+            externalize_glb_images(desktop_glb, desktop_dir)
 
             # The rig keeps its export name, so both files name it the same way. Desktop mesh
             # datablocks move aside with their objects, so Mobile meshes can take the names they
@@ -123,6 +125,7 @@ def export_variants(collection_name: str, category: str, export_root: str) -> di
             mobile_meshes = mesh_records(mobile_objects)
             _select_only(mobile_export)
             bpy.ops.export_scene.gltf(filepath=str(mobile_glb), **options)
+            externalize_glb_images(mobile_glb, mobile_dir)
     finally:
         for datablock, original_name in reversed(restores):
             datablock.name = original_name
