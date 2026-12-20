@@ -35,7 +35,7 @@
     },
     {
       "name": "texture_backends",
-      "description": "Report each texture backend as available, not_installed, unsupported_platform, insufficient_memory, or dependencies_missing (the mflux or mlx module is not installed; run from the plugin root).",
+      "description": "Report each texture backend as available, not_installed, unsupported_platform, insufficient_memory, or dependencies_missing (the mflux or mlx module is not installed; run from the plugin root). Also reports nano-banana (external/quota ingest via import_texture and import_art) as available on any platform without mflux or API keys.",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -68,7 +68,7 @@
     },
     {
       "name": "finish_art",
-      "description": "Finish the picked take of a generated art image into game files. icon writes game/assets/UI/Icons/<name>.png (512 px) and <name>_small.png (64 px) from a flat background, with transparent corners; ui writes game/assets/UI/Panels/<name>.png (1024 px); painting writes game/assets/UI/Paintings/<name>.png at width (default 1920) with no alpha. Returns the files written, or art.take_not_found, art.background_not_flat, or art.subject_cropped with nothing written.",
+      "description": "Finish the picked take of a generated art image into game files. icon writes game/assets/UI/Icons/<name>.png (512 px) and <name>_small.png (64 px); ui writes game/assets/UI/Panels/<name>.png (1024 px); painting writes game/assets/UI/Paintings/<name>.png at width (default 1920) with no alpha. Transparent RGBA icon/ui takes use native alpha; opaque takes fall back to 4-corner flat-background flood-fill. Returns the files written, or art.take_not_found, art.background_not_flat, or art.subject_cropped with nothing written.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -78,6 +78,68 @@
           "width": {"type": ["integer", "null"]}
         },
         "required": ["kind", "name", "pick"]
+      }
+    },
+    {
+      "name": "import_texture",
+      "description": "Import an external image (such as Nano Banana output) as a seamless texture set take. Resizes to resolution (power of two, 256-2048), runs fix_seam(), saves SourceArt/Textures/Generated/<name>/<provider>_<take>_<resolution>.png with sequential takes, derives optional PBR maps (fabric, wood, stone, plastic, metal) and AO, appends to textures.json, and rebuilds contact_sheet_NNN.png. Requires no mflux, mlx, or API keys. Returns the take details or texture.input_missing / texture.invalid_request.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file": {"type": "string"},
+          "prompt": {"type": "string"},
+          "name": {"type": ["string", "null"]},
+          "provider": {"type": "string", "default": "nano-banana"},
+          "resolution": {"type": "integer", "default": 1024},
+          "maps": {"type": ["string", "null"], "enum": ["fabric", "wood", "stone", "plastic", "metal", null]},
+          "ao": {"type": "boolean", "default": false}
+        },
+        "required": ["file", "prompt"]
+      }
+    },
+    {
+      "name": "import_art",
+      "description": "Stage external 2D art image(s) untiled into SourceArt/Art/raw/<kind>/<name>-<take>.png with sequential take numbering, preserving native RGBA alpha when present, appending to <name>.json, and rebuilding <name>_sheet.png. Requires no mflux, mlx, or API keys. Returns the staged takes or texture.input_missing / texture.invalid_request.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {"type": "string", "enum": ["icon", "ui", "painting"]},
+          "name": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$"},
+          "prompt": {"type": "string"},
+          "files": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+          "provider": {"type": "string", "default": "nano-banana"}
+        },
+        "required": ["kind", "name", "prompt", "files"]
+      }
+    },
+    {
+      "name": "generate_texture_gemini",
+      "description": "Generate a seamless texture via Gemini API (gemini-nano-banana-3 on v1beta) using GEMINI_API_KEY from env or git-ignored .env (Prepay-capped Ultra credits, no auto-retry), and finish it through import_texture. Returns the take details or gemini.api_key_missing / gemini.credits_depleted / gemini.dependency_missing / texture.invalid_request.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {"type": "string"},
+          "name": {"type": ["string", "null"]},
+          "resolution": {"type": "integer", "default": 1024},
+          "maps": {"type": ["string", "null"], "enum": ["fabric", "wood", "stone", "plastic", "metal", null]},
+          "ao": {"type": "boolean", "default": false}
+        },
+        "required": ["prompt"]
+      }
+    },
+    {
+      "name": "generate_art_gemini",
+      "description": "Generate 2D art take(s) via Gemini API (gemini-nano-banana-3 on v1beta) using GEMINI_API_KEY from env or git-ignored .env (Prepay-capped Ultra credits, no auto-retry), requesting native transparent backgrounds for icon/ui and full painterly frames for painting, and stage them through import_art. Returns the staged takes or gemini.api_key_missing / gemini.credits_depleted / gemini.dependency_missing / texture.invalid_request.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {"type": "string", "enum": ["icon", "ui", "painting"]},
+          "name": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$"},
+          "prompt": {"type": "string"},
+          "count": {"type": "integer", "minimum": 1, "maximum": 8, "default": 1},
+          "aspect": {"type": ["string", "null"], "enum": ["16:9", "3:2", "1:1", null]}
+        },
+        "required": ["kind", "name", "prompt"]
       }
     }
   ]

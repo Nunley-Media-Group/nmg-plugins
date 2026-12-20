@@ -32,6 +32,8 @@ def block_text() -> str:
         "Consult `nmg-providers.json` (`get_provider_config`) for the project's default provider "
         "per creative role, and honor explicit per-request provider substitutions without "
         "modifying `nmg-providers.json`.\n"
+        "Use `/generate-texture` for seamless PBR textures and `/generate-art` for 2D game art "
+        "(icons, UI panels, paintings) so provider routing and finishing checks always run.\n"
         f"Design docs in [{DESIGN_DIR_REL}]({DESIGN_DIR_REL}) follow [the design contract]"
         f"({DESIGN_CONTRACT_REL}). Read it before you write or change a design doc.\n"
         f"{END}"

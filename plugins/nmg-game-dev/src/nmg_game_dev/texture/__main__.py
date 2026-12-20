@@ -30,7 +30,16 @@ from typing import Any
 import numpy as np
 from PIL import Image as PILImage
 
-from nmg_game_dev.texture import art, art_finish, contact_sheet, generate, jobs
+from nmg_game_dev.gemini import GeminiError
+from nmg_game_dev.texture import (
+    art,
+    art_finish,
+    contact_sheet,
+    gemini_image,
+    generate,
+    ingest,
+    jobs,
+)
 from nmg_game_dev.texture.errors import TextureGenError
 from nmg_game_dev.texture.paths import output_root, project_root
 from nmg_game_dev.texture.seamless import fix_seam, is_seamless
@@ -212,6 +221,92 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Painting width in pixels (default 1920); painting only.",
     )
 
+    imp_tex = sub.add_parser(
+        "import-texture",
+        help="Import an external image (e.g. Nano Banana) as a seamless texture set take.",
+    )
+    imp_tex.add_argument("--file", required=True, type=Path, help="Input image path.")
+    imp_tex.add_argument("--prompt", required=True, help="Prompt used to create the texture.")
+    imp_tex.add_argument("--name", default=None, help="Output folder name (default: prompt slug).")
+    imp_tex.add_argument(
+        "--provider",
+        default=ingest.DEFAULT_IMPORT_PROVIDER,
+        help="Provider slug recorded in textures.json (default: nano-banana).",
+    )
+    imp_tex.add_argument(
+        "--resolution",
+        type=int,
+        default=1024,
+        help="Power-of-two square size in pixels, 256-2048 (default 1024).",
+    )
+    imp_tex.add_argument(
+        "--maps", default=None, help="Material preset: fabric, wood, stone, plastic, metal."
+    )
+    imp_tex.add_argument("--roughness", type=float, default=None, help="Explicit roughness, 0-1.")
+    imp_tex.add_argument("--metallic", type=float, default=None, help="Explicit metallic, 0-1.")
+    imp_tex.add_argument("--ao", action="store_true", help="Also derive an AO map (needs --maps).")
+
+    imp_art = sub.add_parser(
+        "art-import",
+        help="Stage external 2D art image(s) into SourceArt/Art/raw/<kind>/ as sequential takes.",
+    )
+    imp_art.add_argument("--kind", required=True, choices=sorted(art.KINDS), help="Art kind.")
+    imp_art.add_argument("--name", required=True, help="PascalCase art identifier.")
+    imp_art.add_argument("--prompt", required=True, help="Prompt used to create the art.")
+    imp_art.add_argument(
+        "--files", required=True, nargs="+", type=Path, help="Input image path(s)."
+    )
+    imp_art.add_argument(
+        "--provider",
+        default=ingest.DEFAULT_IMPORT_PROVIDER,
+        help="Provider slug recorded in <Name>.json (default: nano-banana).",
+    )
+
+    gem_tex = sub.add_parser(
+        "gemini-texture",
+        help="Generate a seamless texture via Gemini API (gemini-nano-banana-3) and import it.",
+    )
+    gem_tex.add_argument("--prompt", required=True, help="What the texture shows.")
+    gem_tex.add_argument("--name", default=None, help="Output folder name (default: prompt slug).")
+    gem_tex.add_argument(
+        "--resolution",
+        type=int,
+        default=1024,
+        help="Power-of-two square size in pixels, 256-2048 (default 1024).",
+    )
+    gem_tex.add_argument(
+        "--maps", default=None, help="Material preset: fabric, wood, stone, plastic, metal."
+    )
+    gem_tex.add_argument("--roughness", type=float, default=None, help="Explicit roughness, 0-1.")
+    gem_tex.add_argument("--metallic", type=float, default=None, help="Explicit metallic, 0-1.")
+    gem_tex.add_argument("--ao", action="store_true", help="Also derive an AO map (needs --maps).")
+    gem_tex.add_argument(
+        "--model",
+        default=gemini_image.GEMINI_IMAGE_MODEL,
+        help="Gemini image model (default: gemini-nano-banana-3).",
+    )
+
+    gem_art = sub.add_parser(
+        "gemini-art",
+        help="Generate 2D art take(s) via Gemini API (gemini-nano-banana-3) and stage them.",
+    )
+    gem_art.add_argument("--kind", required=True, choices=sorted(art.KINDS), help="Art kind.")
+    gem_art.add_argument("--name", required=True, help="PascalCase art identifier.")
+    gem_art.add_argument("--prompt", required=True, help="What the art shows.")
+    gem_art.add_argument(
+        "--count", type=int, default=1, help="Number of takes to generate (1-8, default 1)."
+    )
+    gem_art.add_argument(
+        "--aspect",
+        default=None,
+        help="16:9, 3:2, or 1:1 for painting (default 16:9); icon and ui are 1:1.",
+    )
+    gem_art.add_argument(
+        "--model",
+        default=gemini_image.GEMINI_IMAGE_MODEL,
+        help="Gemini image model (default: gemini-nano-banana-3).",
+    )
+
     sub.add_parser("status", help="Print the availability of each backend.")
 
     tile = sub.add_parser(
@@ -262,6 +357,46 @@ def main(argv: Sequence[str] | None = None) -> int:
             root = project_root(os.environ, Path.cwd())
             finished = art_finish.finish(root, args.kind, args.name, args.pick, width=args.width)
             print(json.dumps(finished, indent=2, sort_keys=True))
+        elif args.command == "import-texture":
+            imported = ingest.import_texture(
+                args.file,
+                args.prompt,
+                name=args.name,
+                provider=args.provider,
+                resolution=args.resolution,
+                maps=_maps_from_args(args),
+                ao=args.ao,
+            )
+            print(json.dumps(imported, indent=2, sort_keys=True))
+        elif args.command == "art-import":
+            staged = ingest.import_art(
+                args.kind,
+                args.name,
+                args.prompt,
+                args.files,
+                provider=args.provider,
+            )
+            print(json.dumps(staged, indent=2, sort_keys=True))
+        elif args.command == "gemini-texture":
+            generated = gemini_image.generate_texture_gemini(
+                args.prompt,
+                name=args.name,
+                resolution=args.resolution,
+                maps=_maps_from_args(args),
+                ao=args.ao,
+                model=args.model,
+            )
+            print(json.dumps(generated, indent=2, sort_keys=True))
+        elif args.command == "gemini-art":
+            generated_art = gemini_image.generate_art_gemini(
+                args.kind,
+                args.name,
+                args.prompt,
+                count=args.count,
+                aspect=args.aspect,
+                model=args.model,
+            )
+            print(json.dumps(generated_art, indent=2, sort_keys=True))
         elif args.command == "run-queue":
             jobs.run_queue(args.jobs_root)
         elif args.command == "status":
@@ -275,7 +410,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             final = jobs.run_job(args.job_dir)
             print(json.dumps(final, indent=2, sort_keys=True))
-    except TextureGenError as error:
+    except (TextureGenError, GeminiError) as error:
         print(f"ERROR [{error.code}]: {error.message}", file=sys.stderr)
         print(f"Remediation: {error.remediation}", file=sys.stderr)
         return 1

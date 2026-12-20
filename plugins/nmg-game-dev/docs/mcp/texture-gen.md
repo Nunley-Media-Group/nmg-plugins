@@ -15,7 +15,11 @@ Tools return structured results. A refused request comes back as
 | `texture_backends` | Report each backend's availability | `{"backends"}` |
 | `texture_contact_sheet` | Rebuild the contact sheet from every texture set | pages, cells, and skipped albedos |
 | `generate_art` | Start an untiled 2D art job (`icon`, `ui`, or `painting`) | `{"job_id"}` |
-| `finish_art` | Cut a picked art take out into game files | the files written, or an error |
+| `finish_art` | Cut a picked art take out into game files (native RGBA alpha or 4-corner flood-fill) | the files written, or an error |
+| `import_texture` | Import an external image (e.g. Nano Banana) as a seamless texture set take | take details, PBR maps, manifest, and contact sheet |
+| `import_art` | Stage external 2D art image(s) untiled with sequential takes and preserved RGBA alpha | staged takes, manifest, and contact sheet |
+| `generate_texture_gemini` | Generate a seamless texture via `gemini-nano-banana-3` (`v1beta`) and pipe through `import_texture` | take details, PBR maps, manifest, and contact sheet |
+| `generate_art_gemini` | Generate 2D art take(s) via `gemini-nano-banana-3` (`v1beta`) and pipe through `import_art` | staged takes, manifest, and contact sheet |
 
 ## Art
 
@@ -33,6 +37,28 @@ contact sheet.
 
 Its errors are `art.take_not_found`, `art.background_not_flat`, and `art.subject_cropped`. A refused
 take writes nothing. The full rules are in `docs/onboarding/texture-models.md`, under "Generate 2D art".
+
+## Nano Banana (Antigravity + Gemini API)
+
+`import_texture` and `import_art` ingest externally generated images (such as Nano Banana output from
+Antigravity's `image-generator` subagent) without requiring `mflux`, `mlx`, Apple Silicon, or any
+API key. `generate_texture_gemini` and `generate_art_gemini` call `gemini-nano-banana-3` via the
+optional `google-genai` SDK (`api_version="v1beta"`) using `GEMINI_API_KEY` (Prepay-capped Google AI
+Ultra monthly credits, Auto-Reload OFF, no auto-retry) and pipe outputs straight through
+`import_texture` / `import_art`.
+
+- `import_texture(file, prompt, name=None, provider="nano-banana", resolution=1024, maps=None, ao=False)`
+  resizes to a power-of-two square (256–2048), runs `fix_seam()`, assigns sequential takes, writes
+  `<provider>_<take>_<resolution>.png`, derives optional PBR maps + AO, updates `textures.json`
+  (`backend` + integer `seed`), and rebuilds `contact_sheet_NNN.png`.
+- `import_art(kind, name, prompt, files, provider="nano-banana")` stages untiled image(s) as
+  `SourceArt/Art/raw/<kind>/<Name>-<take>.png` with sequential takes and preserved RGBA alpha,
+  updates `<Name>.json`, and rebuilds `<Name>_sheet.png`.
+- `finish_art` uses native RGBA alpha directly when all four `8x8` corners have mean alpha `<= 16`,
+  and otherwise keeps the 4-corner flat-background flood-fill cutout.
+- `texture_backends` always reports `"nano-banana": "available"` alongside local `mflux` backends.
+- Missing keys fail with `gemini.api_key_missing`; HTTP `429` / depleted Prepay credits fail with
+  `gemini.credits_depleted` without auto-retry.
 
 ## Tool schemas
 
