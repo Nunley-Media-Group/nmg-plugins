@@ -1596,6 +1596,7 @@ texture-ai = [
 
 [package.metadata]
 requires-dist = [
+    { name = "google-genai", marker = "extra == 'gemini'", specifier = ">=1.0.0" },
     { name = "hf-transfer", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = ">=0.1.9" },
     { name = "hf-transfer", marker = "extra == 'texture-ai'", specifier = ">=0.1.9" },
     { name = "mflux", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = ">=0.24.0" },
@@ -1610,7 +1611,7 @@ requires-dist = [
     { name = "pyyaml", specifier = "==6.0.3" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.4" },
 ]
-provides-extras = ["dev", "texture-ai"]
+provides-extras = ["dev", "gemini", "texture-ai"]
 
 [package.metadata.requires-dev]
 dev = [

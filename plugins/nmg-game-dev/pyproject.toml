@@ -35,6 +35,10 @@ texture-ai = [
   "mflux>=0.24.0",
   "hf_transfer>=0.1.9",
 ]
+# Optional native Gemini API callers (#340, #341, #342): Prepay-capped Google AI Ultra credits.
+gemini = [
+  "google-genai>=1.0.0",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/nmg_game_dev"]
@@ -87,6 +91,11 @@ ignore_missing_imports = true
 # mflux and mlx come from the optional texture-ai extra and are imported only by texture/worker.py.
 [[tool.mypy.overrides]]
 module = ["mflux", "mflux.*", "mlx", "mlx.*"]
+ignore_missing_imports = true
+
+# google-genai comes from the optional gemini extra (#340, #341, #342).
+[[tool.mypy.overrides]]
+module = ["google", "google.*"]
 ignore_missing_imports = true
 
 # bpy, bmesh, and mathutils ship with Blender's bundled Python. Only the Blender-run e2e fixture
