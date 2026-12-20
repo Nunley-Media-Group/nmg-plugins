@@ -27,6 +27,7 @@ from nmg_game_dev.texture.art import NAME_PATTERN, raw_dir
 from nmg_game_dev.texture.errors import TextureGenError
 
 TOLERANCE = 24
+NATIVE_ALPHA_CORNER_MAX = 16
 MARGIN = 0.08
 CORNER = 8
 PNG_COMPRESS_LEVEL = 6
@@ -77,12 +78,17 @@ def finish(
             "SourceArt/Art/raw/<kind>/.",
         )
     with PILImage.open(take) as opened:
-        rgb = opened.convert("RGB")
+        opened.load()
+        source = opened.copy()
     out_dir = root / DEST[kind]
     if kind == "painting":
-        outputs = [(out_dir / f"{name}.png", _painting(rgb, width or PAINTING_WIDTH))]
+        outputs = [
+            (out_dir / f"{name}.png", _painting(source.convert("RGB"), width or PAINTING_WIDTH))
+        ]
+    elif _has_transparent_corners(source):
+        outputs = _native_alpha_outputs(source.convert("RGBA"), out_dir, name, kind)
     else:
-        outputs = _cutout_outputs(rgb, out_dir, name, kind)
+        outputs = _cutout_outputs(source.convert("RGB"), out_dir, name, kind)
     files: list[dict[str, Any]] = []
     for path, image in outputs:
         _write_png(path, image)
@@ -94,6 +100,47 @@ def _painting(rgb: PILImage.Image, width: int) -> PILImage.Image:
     """Resize to ``width`` keeping the aspect ratio. The result is RGB with no alpha."""
     height = max(1, round(width * rgb.height / rgb.width))
     return rgb.resize((width, height), LANCZOS)
+
+
+def _has_transparent_corners(image: PILImage.Image) -> bool:
+    """True when ``image`` carries alpha and all four 8x8 corners have mean alpha <= 16."""
+    if image.mode not in ("RGBA", "LA") and not (
+        image.mode == "P" and "transparency" in image.info
+    ):
+        return False
+    alpha = np.asarray(image.convert("RGBA").getchannel("A"), dtype=np.float64)
+    height, width = alpha.shape
+    c_h = min(CORNER, height)
+    c_w = min(CORNER, width)
+    patches = (
+        alpha[:c_h, :c_w],
+        alpha[:c_h, -c_w:],
+        alpha[-c_h:, :c_w],
+        alpha[-c_h:, -c_w:],
+    )
+    return all(float(patch.mean()) <= NATIVE_ALPHA_CORNER_MAX for patch in patches)
+
+
+def _native_alpha_outputs(
+    rgba: PILImage.Image, out_dir: Path, name: str, kind: str
+) -> list[tuple[Path, PILImage.Image]]:
+    """Place a pre-keyed RGBA take directly from its alpha channel without corner flood-fill."""
+    alpha_arr = np.asarray(rgba.getchannel("A"), dtype=np.uint8)
+    subject = alpha_arr > NATIVE_ALPHA_CORNER_MAX
+    if not subject.any():
+        raise _subject_cropped()
+    if subject[0, :].any() or subject[-1, :].any() or subject[:, 0].any() or subject[:, -1].any():
+        raise _subject_cropped()
+    bbox = PILImage.fromarray((subject * 255).astype(np.uint8)).getbbox()
+    if bbox is None:
+        raise _subject_cropped()
+    full_size, small_size = ICON_SIZES[kind]
+    canvas = _place(rgba.crop(bbox), full_size)
+    outputs = [(out_dir / f"{name}.png", canvas)]
+    if small_size is not None:
+        small = canvas.resize((small_size, small_size), LANCZOS)
+        outputs.append((out_dir / f"{name}_small.png", small))
+    return outputs
 
 
 def _cutout_outputs(

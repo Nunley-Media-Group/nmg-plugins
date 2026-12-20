@@ -299,3 +299,13 @@ The `texture-gen` MCP server exposes the same flow, documented in `docs/mcp/text
 - `generate_art(kind, name, prompt, seeds, backend, aspect, resolution)` queues the missing takes and returns a
   `job_id`. Poll it with `get_texture_job`, the same tool that polls texture jobs.
 - `finish_art(kind, name, pick, width)` finishes a take and returns the files written, or the structured error.
+  For `icon` and `ui`, takes whose four `8x8` corners have mean alpha `<= 16` are cropped and placed directly
+  from native alpha; opaque takes use the 4-corner flat-background flood-fill cutout unchanged.
+- `import_texture(file, prompt, name, provider, resolution, maps, ao)` and
+  `import_art(kind, name, prompt, files, provider)` ingest externally generated images (such as Nano Banana
+  output from Antigravity's `image-generator` subagent) on any platform with no `mflux`, `mlx`, or API keys.
+- `generate_texture_gemini(prompt, name, resolution, maps, ao)` and
+  `generate_art_gemini(kind, name, prompt, count, aspect)` call `gemini-nano-banana-3` via the optional
+  `google-genai` SDK (`v1beta`, `GEMINI_API_KEY` from env or git-ignored `.env`, Prepay-capped Ultra
+  credits with Auto-Reload OFF, no auto-retry) and pipe directly through `import_texture` / `import_art`.
+  See `/generate-texture` and `/generate-art`.

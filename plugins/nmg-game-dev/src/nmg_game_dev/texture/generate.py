@@ -326,9 +326,11 @@ def backend_status(
     host = probe() if facts is None else facts
     root = models_dir(env_map)
     reserve = reserve_gb(env_map)
-    return {
+    status: dict[str, str] = {
         spec.id: availability(spec, host, root, reserve, deps_probe) for spec in registry.values()
     }
+    status["nano-banana"] = "available"
+    return status
 
 
 def plan_total(request: TextureRequest, selected: list[BackendSpec]) -> int:

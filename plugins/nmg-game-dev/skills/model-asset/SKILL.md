@@ -32,6 +32,9 @@ different provider). Never modify `nmg-providers.json` for a per-request overrid
   honor that substitution for this request only without modifying `nmg-providers.json`.
 - When editing an **existing** asset's geometry or materials in Blender, continue editing directly
   in Blender unless the developer explicitly asks to retexture via Meshy (`retexture_model`).
+- For generated PBR material textures or 2D UI artwork used with the asset, route through
+  `/generate-texture` or `/generate-art` so `nmg-providers.json` defaults and per-request overrides
+  are honored.
 
 Run these steps in order. No step waits for approval: when a check fails, fix it and continue on
 your own judgment. Stop only when the final presentation is written.
