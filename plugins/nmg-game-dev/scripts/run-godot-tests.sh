@@ -85,6 +85,11 @@ required_tests=(
   "test_nmg_audio.gd::test_loop_player_follows_volume_changes_anywhere_and_survives_free"
   "test_nmg_audio.gd::test_stream_for_and_unknown_helpers_share_single_warning"
   "test_nmg_audio.gd::test_current_music_tracks_active_track_and_ignores_unknown"
+  "test_nmg_audio.gd::test_stop_all_stops_players_kills_fades_releases_streams_and_clears_state"
+  "test_nmg_audio.gd::test_exit_tree_runs_stop_all_automatically"
+  "test_nmg_audio.gd::test_playback_restarts_cleanly_after_stop_all"
+  "test_nmg_audio.gd::test_stopped_music_does_not_restart_itself"
+  "test_nmg_audio.gd::test_stop_all_is_safe_before_ready_when_idle_and_repeated"
   "test_nmg_build.gd::test_version_reads_the_project_setting"
   "test_nmg_build.gd::test_version_is_empty_without_a_setting"
   "test_nmg_build.gd::test_version_matches_the_running_project"
@@ -401,5 +406,15 @@ smoke probe_terrain.gd '{"mode": "meshes", "glbs": ["res://Crate.glb"]}' \
   'isinstance(r["meshes"]["res://Crate.glb"], list) and len(r["meshes"]["res://Crate.glb"]) >= 1'
 smoke probe_audio.gd '{"stream": "res://Beep.wav"}' \
   'r["class"] == "AudioStreamWAV" and isinstance(r["loop_mode"], int)'
+
+# 6. Quitting while NmgAudio is playing must emit no audio or tween leak warnings (#325 AC1, FR7).
+status=0
+output="$(run_godot --verbose -s res://addons/nmg_game_dev/tests/quit_nmg_audio_playing.gd)" || status=$?
+printf '%s\n' "$output"
+check_timeout "$status" "quit_nmg_audio_playing.gd"
+if (( status != 0 )) \
+  || grep -qE 'ObjectDB instances were leaked|resources still in use at exit|Leaked instance: (AudioStream|Tween)|Resource still in use:.*(AudioStream|nmg_audio_quit_)' <<<"$output"; then
+  die 5 "Fix NmgAudio exit cleanup so quitting mid-sound leaks no audio or tween objects." "quit_nmg_audio_playing.gd leaked audio resources or failed (exit $status)"
+fi
 
 echo "gate-godot-headless: import, add-on tests, and probes passed"

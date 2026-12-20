@@ -70,7 +70,7 @@ order:
    $Audio.stinger("Fanfare")    # the music ducks by duck_db until the stinger finishes
    ```
 
-The component has ten methods:
+The component has eleven methods:
 
 | Method | Behavior |
 |--------|----------|
@@ -84,6 +84,7 @@ The component has ten methods:
 | `stinger(name)` | A one-shot over the music, at its own pitch (no `pitch_jitter`). The music drops by `duck_db` while the stinger plays and returns when it finishes. |
 | `region_music()` | Plays the `music` theme of the current scene's region, when the table names one. It runs when the component is ready. |
 | `set_volumes(master, music, sfx)` | Sets the three linear volumes from 0 to 1 on the `Master`, `Music`, and `SFX` buses and saves them to `settings_path`, so `_ready` restores them. |
+| `stop_all()` | Stops all players owned by the component, kills fade tweens, frees positional one-shot players, releases held streams, and clears track and duck state without touching saved volumes. Runs automatically when leaving the tree or quitting. |
 
 When ready, `NmgAudio` ensures the `Music` and `SFX` buses exist and send to `Master` without
 changing any existing bus, its order, send, volume, mute state, or effects. Music plays on `Music`;
