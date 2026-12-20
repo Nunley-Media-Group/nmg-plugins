@@ -1,6 +1,6 @@
 extends Node
 ## NmgLaunch autoload: launch options, the autoplay signal, the test save folder, and the in-game
-## screenshot (#251, #331). It has no per-frame hook.
+## screenshot (#251, #320, #331). It has no per-frame hook.
 ##
 ## Options read the same on desktop and web. On desktop they come after "--" on the command line;
 ## on web they come from the URL hash:
@@ -11,11 +11,23 @@ extends Node
 ##
 ## The framework reads these flags: --nmg-autoplay emits autoplay_requested once the main scene's
 ## _ready has run, so a main scene that connects in its own _ready receives it; --nmg-test-saves
-## makes save_dir() return a test folder; --nmg-shot=<path> with --nmg-shot-after=<seconds> saves
-## the root viewport as a PNG and runs the clean shutdown sequence below before quitting.
+## makes save_dir() return a test folder; --nmg-shot=<path> saves the root viewport as a PNG and
+## runs the clean shutdown sequence below before quitting.
+##
+## Timed vs event mode:
+##   - Without --nmg-shot-on (timed mode): --nmg-shot-after=<seconds> is the capture delay before
+##     saving one PNG to --nmg-shot. Calls to request_shot() are ignored and return false.
+##   - With --nmg-shot-on=<names> (event mode): names is a comma-separated list or "any". Game code
+##     triggers captures with NmgLaunch.request_shot(name). One selected name (or "any") saves to
+##     --nmg-shot; several names save beside it as <dir>/<stem>-<name>.png. --nmg-shot-after is
+##     the timeout waiting for all selected names (exits 1 naming missing shots; no fallback PNG).
+##   - NmgLaunch never pauses the tree before capture. The saved frame is the first one drawn after
+##     the request (RenderingServer.frame_post_draw). The timer uses create_timer defaults, so it
+##     keeps counting while the tree is paused and follows Engine.time_scale.
+##   - Outside a shot run (no --nmg-shot), request_shot() is a silent no-op returning false.
 ##
 ## Shot shutdown sequence (in exact order):
-##   1. Emit about_to_quit(exit_code) once (0 after a saved PNG, 1 after a failed save).
+##   1. Emit about_to_quit(exit_code) once (0 after saved PNG(s), 1 after failure or timeout).
 ##   2. Propagate NOTIFICATION_WM_CLOSE_REQUEST through the scene tree.
 ##   3. Release any screenshot Image held by NmgLaunch.
 ##   4. Free the current scene (running every node's _exit_tree).
@@ -43,20 +55,32 @@ var _configured: bool = false
 var _autoplay_sent: bool = false
 var _quit_started: bool = false
 var _captured_image: Image = null
+var _shot_mode: String = "none"
+var _shot_any: bool = false
+var _shot_targets: Array[String] = []
+var _shot_claimed: Dictionary = {}
+var _shot_captured: Dictionary = {}
+var _shot_timed_out: bool = false
+var _pending_event_shots: Array[Dictionary] = []
+var _capture_loop_running: bool = false
 ## Optional test seam replacing get_tree().quit(exit_code).
 var _quit_override: Callable = Callable()
-## Optional test seam replacing viewport capture in _take_shot().
+## Optional test seam replacing viewport capture in _take_shot() and event mode.
 var _capture_override: Callable = Callable()
-## Optional test seam replacing push_error when a shot save fails.
+## Optional test seam replacing push_error when a shot save fails or times out.
 var _error_override: Callable = Callable()
+## Optional test seam replacing RenderingServer.frame_post_draw in event mode.
+var _frame_wait_override: Callable = Callable()
 
 
 ## Read the launch options, unless configure() already set them before the node entered the tree.
 func _ready() -> void:
 	if not _configured:
 		configure(OS.get_cmdline_user_args(), _web_hash())
-	if has_option("nmg-shot"):
+	if _shot_mode == "timed":
 		_take_shot()
+	elif _shot_mode == "event":
+		_start_event_shot_timeout()
 	if has_option("nmg-autoplay"):
 		_autoplay_when_scene_ready()
 
@@ -72,6 +96,7 @@ func configure(user_args: PackedStringArray, url_hash: String) -> void:
 			_store_pair(token.substr(2), false)
 	for part: String in url_hash.trim_prefix("#").split("&", false):
 		_store_pair(part, true)
+	_init_shot_mode()
 
 
 ## Return the value of option name, or default_value when the option was not given.
@@ -100,6 +125,69 @@ func request_autoplay() -> void:
 		return
 	_autoplay_sent = true
 	autoplay_requested.emit()
+
+
+## Request a screenshot of the next drawn frame in event mode (--nmg-shot-on).
+##
+## Returns true when accepted for capture, or false when ignored (outside a shot run, in timed
+## mode, name not selected, already requested, or after timeout/shutdown).
+func request_shot(shot_name: String = "") -> bool:
+	if _shot_mode != "event" or _quit_started or _shot_timed_out:
+		return false
+	var key: String = "any" if _shot_any else shot_name
+	if not _shot_any:
+		if not _shot_targets.has(shot_name) or _shot_claimed.has(shot_name):
+			return false
+	elif _shot_claimed.has("any"):
+		return false
+	_shot_claimed[key] = true
+	var selected_count: int = 1 if _shot_any else _shot_targets.size()
+	var target_path: String = shot_output_path(get_option("nmg-shot"), shot_name, selected_count)
+	_pending_event_shots.append({"key": key, "path": target_path})
+	_schedule_event_capture()
+	return true
+
+
+## Derive the output PNG path for a selected shot name.
+## One selected name (or "any") saves to base_path; several save to <dir>/<stem>-<name>.png.
+static func shot_output_path(base_path: String, shot_name: String, selected_count: int) -> String:
+	if selected_count <= 1 or shot_name.is_empty():
+		return base_path
+	var dir: String = base_path.get_base_dir()
+	var file_name: String = base_path.get_file()
+	var ext: String = file_name.get_extension()
+	var stem: String = file_name.get_basename()
+	var derived: String = (
+		"%s-%s.%s" % [stem, shot_name, ext] if not ext.is_empty() else "%s-%s" % [stem, shot_name]
+	)
+	return derived if dir.is_empty() else dir.path_join(derived)
+
+
+func _init_shot_mode() -> void:
+	_shot_any = false
+	_shot_targets.clear()
+	_shot_claimed.clear()
+	_shot_captured.clear()
+	_shot_timed_out = false
+	_pending_event_shots.clear()
+	if not has_option("nmg-shot"):
+		_shot_mode = "none"
+		return
+	if not has_option("nmg-shot-on"):
+		_shot_mode = "timed"
+		return
+	_shot_mode = "event"
+	var raw_on: String = get_option("nmg-shot-on", "").strip_edges()
+	if raw_on == "any":
+		_shot_any = true
+		_shot_targets.append("any")
+		return
+	for part: String in raw_on.split(",", false):
+		var token: String = part.strip_edges()
+		if not token.is_empty() and not _shot_targets.has(token):
+			_shot_targets.append(token)
+	if _shot_targets.size() == 1 and _shot_targets[0] == "any":
+		_shot_any = true
 
 
 func _web_hash() -> String:
@@ -146,17 +234,86 @@ func _capture_image() -> Image:
 	return null if texture == null else texture.get_image()
 
 
-func _finish_shot(path: String, image: Image) -> void:
-	_captured_image = image
+func _start_event_shot_timeout() -> void:
+	var delay: float = get_option("nmg-shot-after", "0").to_float()
+	await get_tree().create_timer(delay, true).timeout
+	if _quit_started or _all_event_shots_captured():
+		return
+	_shot_timed_out = true
+	var missing: PackedStringArray = _missing_event_shots()
+	_report_error("NmgLaunch: timed out waiting for shots: %s" % ", ".join(missing))
+	await _shutdown(1)
+
+
+func _missing_event_shots() -> PackedStringArray:
+	var missing: PackedStringArray = PackedStringArray()
+	for target: String in _shot_targets:
+		if not _shot_captured.has(target):
+			missing.append(target)
+	return missing
+
+
+func _all_event_shots_captured() -> bool:
+	if _shot_targets.is_empty():
+		return false
+	return _missing_event_shots().is_empty()
+
+
+func _schedule_event_capture() -> void:
+	if _capture_loop_running:
+		return
+	_capture_loop_running = true
+	while not _pending_event_shots.is_empty() and not _quit_started:
+		await _wait_next_frame()
+		if _quit_started:
+			break
+		var batch: Array[Dictionary] = _pending_event_shots.duplicate()
+		_pending_event_shots.clear()
+		_captured_image = _capture_image()
+		for item: Dictionary in batch:
+			var target_path: String = str(item["path"])
+			var key: String = str(item["key"])
+			if not _save_image(target_path, _captured_image):
+				_captured_image = null
+				_capture_loop_running = false
+				await _shutdown(1)
+				return
+			_shot_captured[key] = true
+		_captured_image = null
+		if _all_event_shots_captured():
+			_capture_loop_running = false
+			await _shutdown(0)
+			return
+	_capture_loop_running = false
+
+
+func _wait_next_frame() -> void:
+	if _frame_wait_override.is_valid():
+		await _frame_wait_override.call()
+		return
+	await RenderingServer.frame_post_draw
+
+
+func _save_image(path: String, image: Image) -> bool:
 	var error: Error = FAILED if image == null else image.save_png(path)
 	if error == OK:
-		await _shutdown(0)
-		return
-	var message: String = "NmgLaunch: could not save the screenshot to %s (error %d)" % [path, error]
+		return true
+	_report_error("NmgLaunch: could not save the screenshot to %s (error %d)" % [path, error])
+	return false
+
+
+func _report_error(message: String) -> void:
 	if _error_override.is_valid():
 		_error_override.call(message)
 	else:
 		push_error(message)
+
+
+func _finish_shot(path: String, image: Image) -> void:
+	_captured_image = image
+	if _save_image(path, image):
+		await _shutdown(0)
+		return
 	await _shutdown(1)
 
 

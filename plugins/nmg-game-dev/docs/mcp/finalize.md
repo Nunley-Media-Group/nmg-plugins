@@ -28,7 +28,7 @@ bake, variant, or export for longer than the 180 s Blender MCP timeout.
 | `list_material_variants` | `category`, `collection`, optional `export_root` | A list of `{"name", "material", "desktop", "mobile"}` rows, sorted by material then name; `[]` when the asset has no material variants |
 | `import_audio` | `file`, `name`, `kind` (`sfx` or `music`), optional `loop`, `max_seconds`, `loudness_lufs`, `loop_crossfade_ms`, `finish` | The audio import result, with `refreshed_tables`. See [elevenlabs.md](elevenlabs.md) |
 | `refresh_audio_table` | optional `project` (default `CLAUDE_PROJECT_DIR`, else the working directory) | `{"refreshed_tables": [...]}`, the project-relative Audio name tables whose text changed. See [refresh_audio_table](#refresh_audio_table-237) |
-| `game_screenshot` | `path`, optional `after` (0 to 60 seconds, default 3), optional `options` (launch options for the game) | `{"path", "width", "height", "exit_warnings"}` for the saved PNG. See [game_screenshot](#game_screenshot-251) |
+| `game_screenshot` | `path`, optional `after` (0 to 60 seconds, default 3), optional `options` (launch options for the game), optional `on` (shot name list or `["any"]`) | `{"path", "width", "height", "exit_warnings"}` or `{"shots": [...], "exit_warnings"}`. See [game_screenshot](#game_screenshot-251) |
 | `get_provider_config` | optional `project` (default `PROJECT_DIR`, then `CLAUDE_PROJECT_DIR`, else working directory) | `{"version", "defaults", "options", "allowed", "sources"}`, or `error` (`providers.config_invalid`, `providers.unknown_role`, `providers.unknown_provider`) |
 | `generate_gemini_music` | `prompt`, optional `model` (`lyria-4`), `instrumental` (default `true`), `lyrics`, `output_format` (`wav` \| `mp3`), `output`, `name`, `generations_count` (`1`), `project` | `{"provider", "model", "role", "output", "format", "mime_type", "bytes", "instrumental", "generations_count", "api_version"}`, or `error`. See [gemini-audio.md](gemini-audio.md) |
 | `generate_gemini_speech` | `text`, optional `model` (`gemini-3.8-flash-tts` \| `gemini-3.8-flash-lite-tts`), `voice`, `style`, `output`, `name`, `generations_count` (`1`), `project` | `{"provider", "model", "role", "output", "format", "mime_type", "bytes", "voice", "style", "generations_count", "api_version"}`, or `error`. See [gemini-audio.md](gemini-audio.md) |
@@ -573,36 +573,49 @@ A missing Godot binary is not an error: the result carries
 
 ## game_screenshot (#251)
 
-`game_screenshot` saves a PNG of the running consumer game, so an asset can be reviewed under the
-game's own lighting and materials. It runs `game/project.godot` in a window with your `options` after
-`--`, plus `--nmg-test-saves` and `--nmg-shot=<absolute path>`, so `NmgLaunch` writes the root
-viewport to `path` after `after` seconds and quits. A relative `path` resolves against the consumer
-root. The window needs a display.
+`game_screenshot` saves one or more PNGs of the running consumer game, so an asset or gameplay
+moment can be reviewed under the game's own lighting and materials. It runs `game/project.godot` in
+a window with your `options` after `--`, plus `--nmg-test-saves`, `--nmg-shot=<absolute path>`, and
+`--nmg-shot-after=<after>`. A relative `path` resolves against the consumer root. The window needs
+a display.
 
 ```json
-{"path": "build/shots/forest.png", "after": 3, "options": ["--at=Forest", "--hour=18"]}
+{"path": "build/shots/ride.png", "after": 20, "on": ["rider_thrown", "impact_word"], "options": ["--at=Track"]}
 ```
 
-On success it returns `{"path", "width", "height", "exit_warnings"}`, with the absolute path, the
-size read from the PNG header, and any Godot stdout/stderr lines containing `"leaked at exit"` or
+Without `on`, `--nmg-shot-after` is the capture delay before saving one PNG (and
+`NmgLaunch.request_shot()` is ignored). With `on` (a list of names matching `[A-Za-z0-9_-]+`, or
+`["any"]`), it passes `--nmg-shot-on` and `--nmg-shot-after` becomes the wait timeout: game code
+triggers each capture with `NmgLaunch.request_shot(name)`. One selected name (or `any`) saves to
+`path`; several save beside it as `<dir>/<stem>-<name>.png`. `NmgLaunch` does not pause the tree
+before capture, saves the first frame drawn after each request (`RenderingServer.frame_post_draw`),
+and uses `create_timer` defaults (keeps counting while paused, follows `Engine.time_scale`).
+
+On success it returns `{"path", "width", "height", "exit_warnings"}` (timed mode, one name, or
+`any`) or `{"shots": [{"name", "path", "width", "height"}, ...], "exit_warnings"}` (several names).
+`exit_warnings` lists any Godot stdout/stderr lines containing `"leaked at exit"` or
 `"still in use at exit"` (an empty list when clean; warnings never fail the shot). Before quitting
-with `0` (saved PNG) or `1` (failed save), `NmgLaunch` runs its shutdown sequence in order: emit
-`about_to_quit(exit_code)`, propagate `NOTIFICATION_WM_CLOSE_REQUEST`, release its captured image,
-free the current scene, wait at least one processed frame, and call a deferred
+with `0` (saved PNG(s)) or `1` (failed save or timeout), `NmgLaunch` runs its shutdown sequence in
+order: emit `about_to_quit(exit_code)`, propagate `NOTIFICATION_WM_CLOSE_REQUEST`, release its
+captured image, free the current scene, wait at least one processed frame, and call a deferred
 `get_tree().quit(exit_code)` (even when `auto_accept_quit` is off or the tree is paused). Any
 cleanup in an `about_to_quit` handler must finish without awaiting past the next frame. A failure
 returns `{"error": {"code", "message", "remediation", "stage"}}`:
 
 - `shot.invalid_after`: `after` is outside 0 to 60 seconds.
+- `shot.invalid_on`: a shot name is empty, contains invalid characters, or combines `any` with other
+  names.
 - `shot.invalid_path`: `path` is a folder, or its folder cannot be created or written to.
 - `godot.project_missing`: there is no `game/project.godot`.
 - `godot.not_found`: no Godot binary (`GODOT_BIN`, then `godot` on PATH, then `/Applications/Godot.app`).
-- `shot.no_image`: the game exited, or ran past `after` plus 60 seconds, without writing the PNG. The
-  message carries the game's last 20 output lines.
+- `shot.not_requested`: one or more selected `on` shots were never captured before exit or timeout.
+  The message names the missing shots and carries the last 20 output lines.
+- `shot.no_image`: in timed mode, the game exited or ran past `after` plus 60 seconds without
+  writing the PNG. The message carries the game's last 20 output lines.
 
-The CLI, `python -m nmg_game_dev.godot shot <path> [--after S] [-- <options>]`, runs the same capture
-and prints the same JSON. The launch options, the smoke run, and the autoload are in
-[docs/onboarding/run-and-capture.md](../onboarding/run-and-capture.md).
+The CLI, `python -m nmg_game_dev.godot shot <path> [--after S] [--on NAME ...] [-- <options>]`, runs
+the same capture and prints the same JSON. The launch options, the smoke run, and the autoload are
+in [docs/onboarding/run-and-capture.md](../onboarding/run-and-capture.md).
 
 ## Versions
 

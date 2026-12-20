@@ -441,18 +441,20 @@ def game_screenshot(
     path: str,
     after: float = 3,
     options: list[str] | None = None,
+    on: list[str] | None = None,
     *,
     project_root: str | Path | None = None,
     godot: GodotRunner | None = None,
 ) -> dict[str, Any]:
-    """Save a PNG of the running consumer game after ``after`` seconds (#251 FR4, AC5, AC6).
+    """Save one or more PNGs of the running consumer game (#251, #320, #331).
 
-    Runs ``game/project.godot`` windowed with the launch ``options`` and ``--nmg-shot``, so
-    NmgLaunch writes the root viewport to ``path`` and quits. A relative ``path`` resolves against
-    the consumer root (``CLAUDE_PROJECT_DIR``, else the working directory). Returns
-    ``{"path", "width", "height"}``, or ``{"error": {code, message, remediation, stage}}``:
-    ``shot.invalid_after`` for ``after`` outside 0 to 60, ``shot.invalid_path``,
-    ``godot.project_missing``, ``godot.not_found``, or ``shot.no_image``.
+    Runs ``game/project.godot`` windowed with the launch ``options`` and ``--nmg-shot`` (plus
+    ``--nmg-shot-on`` when ``on`` is given). A relative ``path`` resolves against the consumer root
+    (``CLAUDE_PROJECT_DIR``, else the working directory). Returns
+    ``{"path", "width", "height", "exit_warnings"}`` for timed mode, one name, or ``"any"``, or
+    ``{"shots": [{"name", "path", "width", "height"}, ...], "exit_warnings"}`` for multiple names.
+    Errors: ``shot.invalid_after``, ``shot.invalid_on``, ``shot.invalid_path``,
+    ``godot.project_missing``, ``godot.not_found``, ``shot.not_requested``, or ``shot.no_image``.
     """
     try:
         if not 0 <= after <= MAX_SHOT_AFTER_S:
@@ -467,7 +469,7 @@ def game_screenshot(
         target = Path(path)
         if not target.is_absolute():
             target = root / target
-        return take_shot(game, target, after, options or [], runner=godot)
+        return take_shot(game, target, after, options or [], on=on, runner=godot)
     except PipelineError as error:
         return {"error": error_dict(error)}
 

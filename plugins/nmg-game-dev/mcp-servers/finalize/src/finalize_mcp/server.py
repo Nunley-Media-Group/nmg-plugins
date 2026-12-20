@@ -362,18 +362,23 @@ def generate_gemini_speech(
 
 @mcp.tool(name="game_screenshot")
 def game_screenshot(
-    path: str, after: float = 3, options: list[str] | None = None
+    path: str,
+    after: float = 3,
+    options: list[str] | None = None,
+    on: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Save a PNG of the running consumer game after a delay, for reviewing assets in the engine.
+    """Save one or more PNGs of the running consumer game, for reviewing assets in the engine.
 
     Runs the Godot project windowed with the launch options (for example "--at=Forest"), so the
-    game's own lighting and materials show, and NmgLaunch writes the root viewport to path and
-    quits. A relative path resolves against the consumer project. after is 0 to 60 seconds. Returns
-    {path, width, height}; a failure returns {"error": {code, message, remediation, stage}} with
-    shot.invalid_after, shot.invalid_path, godot.project_missing, godot.not_found, or shot.no_image
-    (the game exited without writing the PNG, and the message carries its last output lines).
+    game's own lighting and materials show. Without on, waits after seconds and saves one PNG.
+    With on (list of shot names matching [A-Za-z0-9_-]+, or ["any"]), waits up to after seconds for
+    NmgLaunch.request_shot(name); several names save to <dir>/<stem>-<name>.png. A relative path
+    resolves against the consumer project. after is 0 to 60 seconds. Returns
+    {path, width, height, exit_warnings} or {shots: [{name, path, width, height}], exit_warnings},
+    or {"error": {code, message, remediation, stage}} with shot.invalid_after, shot.invalid_on,
+    shot.invalid_path, godot.project_missing, godot.not_found, shot.not_requested, or shot.no_image.
     """
-    return _logged(_game_screenshot(path=path, after=after, options=options))
+    return _logged(_game_screenshot(path=path, after=after, options=options, on=on))
 
 
 def main() -> None:

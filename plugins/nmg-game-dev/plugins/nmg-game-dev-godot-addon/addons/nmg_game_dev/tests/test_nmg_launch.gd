@@ -275,3 +275,194 @@ func test_no_shot_flag_never_runs_shutdown() -> void:
 	scene.free()
 	tree.root.remove_child(launch)
 	launch.free()
+
+
+func _make_test_image() -> Image:
+	return Image.create(2, 2, false, Image.FORMAT_RGBA8)
+
+
+func test_shot_output_path_derivation() -> void:
+	check_eq(
+		NmgLaunchScript.shot_output_path("build/shots/ride.png", "rider_thrown", 1),
+		"build/shots/ride.png",
+		"single selected name uses base path",
+	)
+	check_eq(
+		NmgLaunchScript.shot_output_path("build/shots/ride.png", "", 1),
+		"build/shots/ride.png",
+		"any mode uses base path",
+	)
+	check_eq(
+		NmgLaunchScript.shot_output_path("build/shots/ride.png", "rider_thrown", 2),
+		"build/shots/ride-rider_thrown.png",
+		"multiple names append -name before extension",
+	)
+	check_eq(
+		NmgLaunchScript.shot_output_path("ride.png", "impact_word", 2),
+		"ride-impact_word.png",
+		"bare file path works for multiple names",
+	)
+
+
+func test_request_shot_single_selected_and_unselected_names() -> void:
+	var tree: SceneTree = Engine.get_main_loop() as SceneTree
+	var shot_path: String = "user://nmg_event_single.png"
+	DirAccess.remove_absolute(shot_path)
+	var launch: Node = _launch(
+		PackedStringArray(
+			["--nmg-shot=" + shot_path, "--nmg-shot-on=rider_thrown", "--nmg-shot-after=5"]
+		),
+		"",
+	)
+	var quit_codes: Array[int] = []
+	launch.set("_capture_override", _make_test_image)
+	launch.set("_frame_wait_override", func() -> void: await tree.process_frame)
+	launch.set("_quit_override", func(code: int) -> void: quit_codes.append(code))
+	tree.root.add_child(launch)
+
+	check_eq(launch.call("request_shot", "impact_word"), false, "unselected name ignored")
+	check_eq(FileAccess.file_exists(shot_path), false, "no PNG written for unselected name")
+	check_eq(quit_codes.size(), 0, "does not quit for unselected name")
+	check_eq(launch.call("request_shot", "rider_thrown"), true, "selected name accepted")
+	check_eq(launch.call("request_shot", "rider_thrown"), false, "repeat request ignored")
+
+	await launch.about_to_quit
+	await tree.process_frame
+	await tree.process_frame
+	await tree.create_timer(0.25, true).timeout
+	check(FileAccess.file_exists(shot_path), "selected PNG written to base path")
+	check_eq(quit_codes, [0], "quits 0 once selected shot saved")
+
+	tree.root.remove_child(launch)
+	launch.free()
+	DirAccess.remove_absolute(shot_path)
+
+
+func test_request_shot_multiple_names_same_frame_and_serial_saves() -> void:
+	var tree: SceneTree = Engine.get_main_loop() as SceneTree
+	var base: String = "user://nmg_event_multi.png"
+	var first_out: String = "user://nmg_event_multi-rider_thrown.png"
+	var second_out: String = "user://nmg_event_multi-impact_word.png"
+	DirAccess.remove_absolute(first_out)
+	DirAccess.remove_absolute(second_out)
+	var launch: Node = _launch(
+		PackedStringArray(
+			["--nmg-shot=" + base, "--nmg-shot-on=rider_thrown,impact_word", "--nmg-shot-after=5"]
+		),
+		"",
+	)
+	var capture_count: Array[int] = [0]
+	var quit_codes: Array[int] = []
+	launch.set(
+		"_capture_override",
+		func() -> Image:
+			capture_count[0] += 1
+			return _make_test_image()
+	)
+	launch.set("_frame_wait_override", func() -> void: await tree.process_frame)
+	launch.set("_quit_override", func(code: int) -> void: quit_codes.append(code))
+	tree.root.add_child(launch)
+
+	# Both requested before the next frame draw -> one capture written to both derived paths.
+	check_eq(launch.call("request_shot", "rider_thrown"), true, "first shot accepted")
+	check_eq(launch.call("request_shot", "impact_word"), true, "second shot accepted")
+	check_eq(launch.call("request_shot", "rider_thrown"), false, "duplicate ignored")
+
+	await launch.about_to_quit
+	await tree.create_timer(0.25, true).timeout
+	check_eq(capture_count[0], 1, "one drawn frame captured for concurrent requests")
+	check(FileAccess.file_exists(first_out), "first derived PNG written")
+	check(FileAccess.file_exists(second_out), "second derived PNG written")
+	check_eq(quit_codes, [0], "quits 0 after all selected shots saved")
+
+	tree.root.remove_child(launch)
+	launch.free()
+	DirAccess.remove_absolute(first_out)
+	DirAccess.remove_absolute(second_out)
+
+
+func test_request_shot_any_mode_captures_first_request() -> void:
+	var tree: SceneTree = Engine.get_main_loop() as SceneTree
+	var shot_path: String = "user://nmg_event_any.png"
+	DirAccess.remove_absolute(shot_path)
+	var launch: Node = _launch(
+		PackedStringArray(
+			["--nmg-shot=" + shot_path, "--nmg-shot-on=any", "--nmg-shot-after=5"]
+		),
+		"",
+	)
+	var quit_codes: Array[int] = []
+	launch.set("_capture_override", _make_test_image)
+	launch.set("_frame_wait_override", func() -> void: await tree.process_frame)
+	launch.set("_quit_override", func(code: int) -> void: quit_codes.append(code))
+	tree.root.add_child(launch)
+
+	check_eq(launch.call("request_shot"), true, "unnamed request accepted in any mode")
+	check_eq(launch.call("request_shot", "other"), false, "second request ignored in any mode")
+
+	await launch.about_to_quit
+	await tree.create_timer(0.25, true).timeout
+	check(FileAccess.file_exists(shot_path), "any mode saves to base path")
+	check_eq(quit_codes, [0], "any mode quits 0")
+
+	tree.root.remove_child(launch)
+	launch.free()
+	DirAccess.remove_absolute(shot_path)
+
+
+func test_request_shot_noop_without_shot_and_in_timed_mode() -> void:
+	var plain: Node = _launch(PackedStringArray(), "")
+	check_eq(plain.call("request_shot"), false, "no-op without --nmg-shot (unnamed)")
+	check_eq(plain.call("request_shot", "hit"), false, "no-op without --nmg-shot (named)")
+	plain.free()
+
+	var timed: Node = _launch(PackedStringArray(["--nmg-shot=user://unused.png"]), "")
+	check_eq(timed.call("request_shot", "hit"), false, "ignored in timed mode")
+	timed.free()
+
+
+func test_event_shot_timeout_reports_missing_and_keeps_saved_png() -> void:
+	var tree: SceneTree = Engine.get_main_loop() as SceneTree
+	var base: String = "user://nmg_event_timeout.png"
+	var got_out: String = "user://nmg_event_timeout-first.png"
+	var miss_out: String = "user://nmg_event_timeout-second.png"
+	DirAccess.remove_absolute(got_out)
+	DirAccess.remove_absolute(miss_out)
+	var launch: Node = _launch(
+		PackedStringArray(
+			["--nmg-shot=" + base, "--nmg-shot-on=first,second", "--nmg-shot-after=0.1"]
+		),
+		"",
+	)
+	var errors: Array[String] = []
+	var quit_codes: Array[int] = []
+	launch.set("_capture_override", _make_test_image)
+	launch.set("_frame_wait_override", func() -> void: await tree.process_frame)
+	launch.set("_error_override", func(msg: String) -> void: errors.append(msg))
+	launch.set("_quit_override", func(code: int) -> void: quit_codes.append(code))
+	tree.root.add_child(launch)
+
+	check_eq(launch.call("request_shot", "first"), true, "first shot accepted before timeout")
+	await launch.about_to_quit
+	await tree.create_timer(0.25, true).timeout
+	check(FileAccess.file_exists(got_out), "captured PNG stays on disk after timeout")
+	check_eq(FileAccess.file_exists(miss_out), false, "no fallback PNG for missing shot")
+	check_eq(errors.size(), 1, "timeout reports one error")
+	if errors.size() == 1:
+		check(errors[0].contains("second"), "timeout error names missing shot")
+		check(not errors[0].contains("first"), "timeout error excludes captured shot")
+	check_eq(quit_codes, [1], "timeout quits with 1")
+
+	tree.root.remove_child(launch)
+	launch.free()
+	DirAccess.remove_absolute(got_out)
+
+
+func test_event_shot_on_reads_from_web_hash() -> void:
+	var launch: Node = _launch(
+		PackedStringArray(),
+		"#nmg-shot=user://hash.png&nmg-shot-on=thrown,impact",
+	)
+	check_eq(launch.get("_shot_mode"), "event", "web hash switches to event mode")
+	check_eq(launch.get("_shot_targets"), ["thrown", "impact"], "web hash parses shot names")
+	launch.free()
