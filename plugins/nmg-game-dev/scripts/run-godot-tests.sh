@@ -280,7 +280,7 @@ for problem in problems:
 raise SystemExit(1 if problems else 0)
 PY
 
-# Run Godot headless in the temp project, killing it after gate_timeout seconds (exit 124).
+# Run Godot headless in the temp project, killing it after gate_timeout seconds (exit 125).
 run_godot() {
   python3 - "$gate_timeout" "$godot" --headless --audio-driver Dummy --path "$project" "$@" <<'PY'
 import subprocess
@@ -292,7 +292,7 @@ try:
 except subprocess.TimeoutExpired as error:
     sys.stdout.write((error.stdout or b"").decode("utf-8", "replace"))
     print(f"NMG_GATE_TIMEOUT after {limit:g} s")
-    sys.exit(124)
+    sys.exit(125)
 sys.stdout.write(done.stdout.decode("utf-8", "replace"))
 sys.exit(done.returncode)
 PY
@@ -301,7 +301,7 @@ PY
 # Fail with exit 10 when the last Godot run hit the timeout.
 check_timeout() {
   local status="$1" what="$2"
-  if (( status == 124 )); then
+  if (( status == 125 )); then
     die 10 "Check that Godot starts headless on this host (for example, that macOS has not quarantined it), or raise GODOT_GATE_TIMEOUT." "$what did not finish within $gate_timeout s"
   fi
 }
@@ -340,6 +340,26 @@ check_timeout "$status" "shot_leak_check.gd"
 if (( status != 0 )) \
   || grep -qE '^(SCRIPT )?ERROR:|leaked at exit|still in use at exit' <<<"$output"; then
   die 5 "Fix the leak warning or script error in shot_leak_check.gd reported above, then rerun." "shot leak check failed (exit $status)"
+fi
+
+# 2c. Check that --nmg-timeout exits 124 on a hung scene (#334 AC1, FR11).
+status=0
+output="$(run_godot -s res://addons/nmg_game_dev/tests/timeout_hang_check.gd)" || status=$?
+printf '%s\n' "$output"
+check_timeout "$status" "timeout_hang_check.gd"
+if (( status != 124 )) \
+  || ! grep -qF "NmgLaunch: the run passed its --nmg-timeout limit of 0.3 s and was stopped" <<<"$output"; then
+  die 5 "Fix --nmg-timeout handling in nmg_launch.gd so hung runs print the timeout error and exit 124." "timeout hang check failed (exit $status)"
+fi
+
+# 2d. Check that --nmg-timeout's desktop watchdog ends a blocked main thread (#334 AC5, FR11).
+status=0
+output="$(run_godot -s res://addons/nmg_game_dev/tests/timeout_block_check.gd)" || status=$?
+printf '%s\n' "$output"
+check_timeout "$status" "timeout_block_check.gd"
+if (( status == 0 )) \
+  || ! grep -qF "NmgLaunch: the run passed its --nmg-timeout limit of 0.3 s and was stopped" <<<"$output"; then
+  die 5 "Fix the desktop watchdog in nmg_launch.gd so blocked main threads print the timeout error and exit non-zero." "timeout block check failed (exit $status)"
 fi
 
 # 3. Probe the fixture Crate.glb and compare with the expected result.

@@ -466,3 +466,163 @@ func test_event_shot_on_reads_from_web_hash() -> void:
 	check_eq(launch.get("_shot_mode"), "event", "web hash switches to event mode")
 	check_eq(launch.get("_shot_targets"), ["thrown", "impact"], "web hash parses shot names")
 	launch.free()
+
+
+func test_timeout_option_parsing_valid_invalid_and_web_hash() -> void:
+	# Absent: disabled and valid.
+	var absent: Dictionary = NmgLaunchScript.parse_timeout_option(false, "")
+	check_eq(bool(absent["valid"]), true, "absent option valid")
+	check_eq(float(absent["seconds"]), -1.0, "absent option disables limit")
+
+	# Valid positive integer and decimal values.
+	for ok_val: String in ["30", "2.5", "0.25", " 10 "]:
+		var res: Dictionary = NmgLaunchScript.parse_timeout_option(true, ok_val)
+		check_eq(bool(res["valid"]), true, "valid timeout %s" % ok_val)
+		check(float(res["seconds"]) > 0.0, "positive seconds for %s" % ok_val)
+
+	# Invalid values: bare flag ("true"), empty, non-number, zero, negative.
+	for bad_val: String in ["true", "", "abc", "0", "0.0", "-3", "nan", "inf"]:
+		var res: Dictionary = NmgLaunchScript.parse_timeout_option(true, bad_val)
+		check_eq(bool(res["valid"]), false, "invalid timeout %s" % bad_val)
+		var msg: String = str(res["error"])
+		check(msg.contains("--nmg-timeout"), "error names option for %s" % bad_val)
+		if not bad_val.is_empty():
+			check(msg.contains(bad_val), "error names value for %s" % bad_val)
+
+	# CLI and web hash agree; hash wins when both are present.
+	var from_cli: Node = _launch(PackedStringArray(["--nmg-timeout=30"]), "")
+	var from_hash: Node = _launch(PackedStringArray(), "#nmg-timeout=30")
+	var hash_wins: Node = _launch(PackedStringArray(["--nmg-timeout=30"]), "#nmg-timeout=5")
+	check_eq(float(from_cli.get("_timeout_seconds")), 30.0, "cli parses 30")
+	check_eq(float(from_hash.get("_timeout_seconds")), 30.0, "hash parses 30")
+	check_eq(float(hash_wins.get("_timeout_seconds")), 5.0, "hash wins over cli")
+	from_cli.free()
+	from_hash.free()
+	hash_wins.free()
+
+
+func test_invalid_timeout_fails_immediately_with_exit_code_1() -> void:
+	var tree: SceneTree = Engine.get_main_loop() as SceneTree
+	var launch: Node = _launch(PackedStringArray(["--nmg-timeout"]), "")
+	launch.set("_watchdog_enabled", false)
+	var errors: Array[String] = []
+	var codes: Array[int] = []
+	launch.connect("about_to_quit", func(code: int) -> void: codes.append(code))
+	launch.set("_error_override", func(msg: String) -> void: errors.append(msg))
+	launch.set("_quit_override", func(code: int) -> void: codes.append(code))
+	tree.root.add_child(launch)
+	await tree.create_timer(0.25, true).timeout
+	check_eq(errors.size(), 1, "invalid value reports one error")
+	if errors.size() == 1:
+		check(errors[0].contains("--nmg-timeout"), "error names --nmg-timeout")
+		check(errors[0].contains("true"), "error names bare flag value")
+	check_eq(codes, [1, 1], "emits about_to_quit(1) and quits 1")
+	tree.root.remove_child(launch)
+	launch.free()
+
+
+func test_timeout_triggers_shutdown_124_and_ignores_pause_and_time_scale() -> void:
+	var tree: SceneTree = Engine.get_main_loop() as SceneTree
+	var orig_paused: bool = tree.paused
+	var orig_scale: float = Engine.time_scale
+	var now: Array[int] = [1000]
+	var launch: Node = NmgLaunchScript.new()
+	launch.set("_watchdog_enabled", false)
+	launch.set("_clock_override", func() -> int: return now[0])
+	launch.configure(PackedStringArray(["--nmg-timeout=30"]), "")
+	var errors: Array[String] = []
+	var events: Array[String] = []
+	launch.set("_error_override", func(msg: String) -> void: errors.append(msg))
+	launch.set("_quit_override", func(code: int) -> void: events.append("quit:%d" % code))
+	launch.connect(
+		"about_to_quit",
+		func(code: int) -> void: events.append("about_to_quit:%d" % code)
+	)
+	var scene: ShutdownProbeScene = ShutdownProbeScene.new()
+	scene.log = events
+	tree.root.add_child(launch)
+	tree.root.add_child(scene)
+	tree.current_scene = scene
+
+	# Pause tree and freeze time_scale: clock before deadline does not quit.
+	tree.paused = true
+	Engine.time_scale = 0.0
+	now[0] = 30999
+	await tree.process_frame
+	check_eq(errors.size(), 0, "no timeout before wall-clock deadline")
+	check_eq(events.size(), 0, "no shutdown before wall-clock deadline")
+
+	# Advance fake wall clock past deadline with paused tree and time_scale = 0.0.
+	now[0] = 31000
+	await launch.call("_trigger_timeout")
+	check_eq(errors.size(), 1, "one timeout error logged")
+	if errors.size() == 1:
+		check(errors[0].contains("--nmg-timeout"), "timeout error names option")
+		check(errors[0].contains("30"), "timeout error names limit")
+	check_eq(
+		events,
+		["about_to_quit:124", "close_request", "exit_tree", "quit:124"],
+		"timeout uses full shutdown sequence with exit code 124",
+	)
+
+	tree.paused = orig_paused
+	Engine.time_scale = orig_scale
+	tree.root.remove_child(launch)
+	launch.free()
+
+
+func test_timeout_and_shot_end_once_whichever_comes_first() -> void:
+	var tree: SceneTree = Engine.get_main_loop() as SceneTree
+	var shot_path: String = "user://nmg_timeout_race.png"
+	DirAccess.remove_absolute(shot_path)
+
+	# Case 1: timeout fires first -> shot request is ignored, exits 124 once, no PNG written.
+	var first_timeout: Node = NmgLaunchScript.new()
+	first_timeout.set("_watchdog_enabled", false)
+	first_timeout.configure(
+		PackedStringArray(
+			["--nmg-shot=" + shot_path, "--nmg-shot-on=hit", "--nmg-shot-after=5", "--nmg-timeout=1"]
+		),
+		"",
+	)
+	var t_errors: Array[String] = []
+	var t_codes: Array[int] = []
+	first_timeout.connect("about_to_quit", func(code: int) -> void: t_codes.append(code))
+	first_timeout.set("_error_override", func(msg: String) -> void: t_errors.append(msg))
+	first_timeout.set("_quit_override", func(code: int) -> void: t_codes.append(code))
+	tree.root.add_child(first_timeout)
+	await first_timeout.call("_trigger_timeout")
+	check_eq(first_timeout.call("request_shot", "hit"), false, "shot ignored after timeout")
+	check_eq(FileAccess.file_exists(shot_path), false, "no PNG after timeout")
+	check_eq(t_codes, [124, 124], "single quit 124 when timeout wins")
+	check_eq(t_errors.size(), 1, "timeout error emitted once")
+	tree.root.remove_child(first_timeout)
+	first_timeout.free()
+
+	# Case 2: shot finishes first -> later timeout does nothing, exits 0 once, no timeout error.
+	var first_shot: Node = NmgLaunchScript.new()
+	first_shot.set("_watchdog_enabled", false)
+	first_shot.configure(
+		PackedStringArray(
+			["--nmg-shot=" + shot_path, "--nmg-shot-on=hit", "--nmg-shot-after=5", "--nmg-timeout=10"]
+		),
+		"",
+	)
+	var s_errors: Array[String] = []
+	var s_codes: Array[int] = []
+	first_shot.connect("about_to_quit", func(code: int) -> void: s_codes.append(code))
+	first_shot.set("_capture_override", _make_test_image)
+	first_shot.set("_frame_wait_override", func() -> void: await tree.process_frame)
+	first_shot.set("_error_override", func(msg: String) -> void: s_errors.append(msg))
+	first_shot.set("_quit_override", func(code: int) -> void: s_codes.append(code))
+	tree.root.add_child(first_shot)
+	check_eq(first_shot.call("request_shot", "hit"), true, "shot accepted before timeout")
+	await first_shot.about_to_quit
+	await tree.create_timer(0.25, true).timeout
+	await first_shot.call("_trigger_timeout")
+	check_eq(s_codes, [0, 0], "single quit 0 when shot wins")
+	check_eq(s_errors.size(), 0, "no timeout error when shot wins")
+	check(FileAccess.file_exists(shot_path), "PNG saved when shot wins")
+	tree.root.remove_child(first_shot)
+	first_shot.free()
+	DirAccess.remove_absolute(shot_path)

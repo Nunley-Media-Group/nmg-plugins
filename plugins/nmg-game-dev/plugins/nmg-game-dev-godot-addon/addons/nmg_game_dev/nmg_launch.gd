@@ -1,6 +1,6 @@
 extends Node
-## NmgLaunch autoload: launch options, the autoplay signal, the test save folder, and the in-game
-## screenshot (#251, #320, #331). It has no per-frame hook.
+## NmgLaunch autoload: launch options, the autoplay signal, the test save folder, run timeout, and
+## the in-game screenshot (#251, #320, #331, #334). It has no per-frame hook.
 ##
 ## Options read the same on desktop and web. On desktop they come after "--" on the command line;
 ## on web they come from the URL hash:
@@ -11,8 +11,25 @@ extends Node
 ##
 ## The framework reads these flags: --nmg-autoplay emits autoplay_requested once the main scene's
 ## _ready has run, so a main scene that connects in its own _ready receives it; --nmg-test-saves
-## makes save_dir() return a test folder; --nmg-shot=<path> saves the root viewport as a PNG and
-## runs the clean shutdown sequence below before quitting.
+## makes save_dir() return a test folder; --nmg-timeout=<seconds> bounds the whole run in
+## wall-clock time; --nmg-shot=<path> saves the root viewport as a PNG. Any quit NmgLaunch performs
+## runs the clean shutdown sequence below before exiting.
+##
+## Run timeout (--nmg-timeout=<seconds>):
+##   - Positive number (integer or decimal, for example --nmg-timeout=30 or --nmg-timeout=2.5).
+##     Bare flags, non-numbers, zero, and negative values fail immediately with an error naming the
+##     option and value and exit code 1.
+##   - Measured in wall-clock time (Time.get_ticks_msec) from when NmgLaunch reads its options,
+##     ignoring pause state and Engine.time_scale.
+##   - When the limit passes while frames are running, NmgLaunch prints an error naming
+##     --nmg-timeout and the limit and quits through the shutdown sequence with exit code 124
+##     (including about_to_quit(124), with or without --nmg-shot).
+##   - On desktop, a watchdog thread also forces exit after a short grace period (1.0 s) if the main
+##     thread stops processing frames, printing the same error line to stderr and ending the process
+##     with a non-zero exit code (skipping clean shutdown).
+##   - Separate from --nmg-shot-after (which stays the shot's scene-tree timer) and from
+##     NMG_GODOT_TIMEOUT_S (which bounds subprocesses outside Godot). With both --nmg-timeout and
+##     --nmg-shot, whichever ends the run first wins and the other does nothing.
 ##
 ## Timed vs event mode:
 ##   - Without --nmg-shot-on (timed mode): --nmg-shot-after=<seconds> is the capture delay before
@@ -26,8 +43,8 @@ extends Node
 ##     keeps counting while the tree is paused and follows Engine.time_scale.
 ##   - Outside a shot run (no --nmg-shot), request_shot() is a silent no-op returning false.
 ##
-## Shot shutdown sequence (in exact order):
-##   1. Emit about_to_quit(exit_code) once (0 after saved PNG(s), 1 after failure or timeout).
+## Shutdown sequence (in exact order):
+##   1. Emit about_to_quit(exit_code) once (0 saved PNG(s), 1 failure/shot timeout, 124 timeout).
 ##   2. Propagate NOTIFICATION_WM_CLOSE_REQUEST through the scene tree.
 ##   3. Release any screenshot Image held by NmgLaunch.
 ##   4. Free the current scene (running every node's _exit_tree).
@@ -35,17 +52,20 @@ extends Node
 ##   6. Quit via a deferred get_tree().quit(exit_code), even if auto_accept_quit is off.
 ##
 ## Cleanup done in an about_to_quit handler must finish without awaiting past the next frame.
-## Runs without --nmg-shot never emit about_to_quit, send a close request, free a scene, or quit.
+## The sequence never runs unless NmgLaunch itself ends the run (--nmg-shot or --nmg-timeout).
 
 signal autoplay_requested
 
-## Emitted once before a shot run quits, carrying the exit code (0 saved PNG, 1 failed save).
-## Handlers must finish without awaiting past the next processed frame.
+## Emitted once before NmgLaunch quits, carrying the exit code (0 saved PNG(s), 1 failure/shot
+## timeout, 124 --nmg-timeout). Handlers must finish without awaiting past the next frame.
 signal about_to_quit(exit_code: int)
 
 const TEST_SAVE_DIR: String = "user://nmg-test/"
 const DEFAULT_SAVE_DIR: String = "user://"
 const AUTOPLAY_WAIT_FRAMES: int = 600
+const TIMEOUT_EXIT_CODE: int = 124
+const WATCHDOG_GRACE_MS: int = 1000
+const WATCHDOG_POLL_MS: int = 50
 ## Brief pause after freeing the current scene so Godot's audio thread drains stopped playbacks
 ## before quit() (prevents AudioStreamPlaybackWAV / AudioStreamWAV leaks under Dummy audio).
 const SHUTDOWN_DRAIN_S: float = 0.2
@@ -63,6 +83,17 @@ var _shot_captured: Dictionary = {}
 var _shot_timed_out: bool = false
 var _pending_event_shots: Array[Dictionary] = []
 var _capture_loop_running: bool = false
+var _timeout_seconds: float = -1.0
+var _timeout_label: String = ""
+var _timeout_deadline_ms: int = -1
+var _timeout_invalid: bool = false
+var _timeout_error: String = ""
+var _watchdog_thread: Thread = null
+var _watchdog_state: Dictionary = {}
+var _watchdog_mutex: Mutex = null
+var _watchdog_enabled: bool = true
+## Optional test seam replacing Time.get_ticks_msec().
+var _clock_override: Callable = Callable()
 ## Optional test seam replacing get_tree().quit(exit_code).
 var _quit_override: Callable = Callable()
 ## Optional test seam replacing viewport capture in _take_shot() and event mode.
@@ -77,12 +108,23 @@ var _frame_wait_override: Callable = Callable()
 func _ready() -> void:
 	if not _configured:
 		configure(OS.get_cmdline_user_args(), _web_hash())
+	if _timeout_invalid:
+		_report_error(_timeout_error)
+		await _shutdown(1)
+		return
+	if _timeout_seconds > 0.0:
+		_start_watchdog()
+		_watch_timeout()
 	if _shot_mode == "timed":
 		_take_shot()
 	elif _shot_mode == "event":
 		_start_event_shot_timeout()
 	if has_option("nmg-autoplay"):
 		_autoplay_when_scene_ready()
+
+
+func _exit_tree() -> void:
+	_stop_watchdog()
 
 
 ## Replace the parsed options with those in user_args and url_hash. A "--name=value" argument (or a
@@ -97,6 +139,7 @@ func configure(user_args: PackedStringArray, url_hash: String) -> void:
 	for part: String in url_hash.trim_prefix("#").split("&", false):
 		_store_pair(part, true)
 	_init_shot_mode()
+	_init_timeout()
 
 
 ## Return the value of option name, or default_value when the option was not given.
@@ -219,10 +262,126 @@ func _autoplay_when_scene_ready() -> void:
 	request_autoplay()
 
 
+## Parse the --nmg-timeout option value. Returns {valid, seconds, label, error}.
+static func parse_timeout_option(has_opt: bool, raw_value: String) -> Dictionary:
+	if not has_opt:
+		return {"valid": true, "seconds": -1.0, "label": "", "error": ""}
+	var trimmed: String = raw_value.strip_edges()
+	var parsed: float = trimmed.to_float() if trimmed.is_valid_float() else -1.0
+	if not is_finite(parsed) or parsed <= 0.0:
+		return {
+			"valid": false,
+			"seconds": -1.0,
+			"label": trimmed,
+			"error": (
+				"NmgLaunch: invalid --nmg-timeout value '%s'; expected a positive number of seconds."
+				% raw_value
+			),
+		}
+	return {"valid": true, "seconds": parsed, "label": trimmed, "error": ""}
+
+
+func _init_timeout() -> void:
+	var result: Dictionary = parse_timeout_option(
+		has_option("nmg-timeout"), get_option("nmg-timeout", "")
+	)
+	_timeout_invalid = not bool(result["valid"])
+	_timeout_error = str(result["error"])
+	_timeout_seconds = float(result["seconds"])
+	_timeout_label = str(result["label"])
+	if _timeout_seconds > 0.0:
+		_timeout_deadline_ms = _clock_ms() + int(round(_timeout_seconds * 1000.0))
+	else:
+		_timeout_deadline_ms = -1
+
+
+func _clock_ms() -> int:
+	if _clock_override.is_valid():
+		return int(_clock_override.call())
+	return Time.get_ticks_msec()
+
+
+func _timeout_message() -> String:
+	return (
+		"NmgLaunch: the run passed its --nmg-timeout limit of %s s and was stopped" % _timeout_label
+	)
+
+
+func _watch_timeout() -> void:
+	var tree: SceneTree = get_tree()
+	while tree != null and not _quit_started:
+		var remaining_ms: int = _timeout_deadline_ms - _clock_ms()
+		if remaining_ms <= 0:
+			await _trigger_timeout()
+			return
+		var wait_s: float = maxf(remaining_ms / 1000.0, 0.01)
+		await tree.create_timer(wait_s, true, false, true).timeout
+
+
+func _trigger_timeout() -> void:
+	if _quit_started:
+		return
+	_report_error(_timeout_message())
+	await _shutdown(TIMEOUT_EXIT_CODE)
+
+
+func _start_watchdog() -> void:
+	if not _watchdog_enabled or OS.has_feature("web") or _watchdog_thread != null:
+		return
+	_watchdog_mutex = Mutex.new()
+	_watchdog_state = {
+		"cancelled": false,
+		"kill_at_ms": _timeout_deadline_ms + WATCHDOG_GRACE_MS,
+		"message": _timeout_message(),
+	}
+	var mutex: Mutex = _watchdog_mutex
+	var state: Dictionary = _watchdog_state
+	_watchdog_thread = Thread.new()
+	_watchdog_thread.start(_watchdog_loop.bind(mutex, state))
+
+
+func _cancel_watchdog() -> void:
+	if _watchdog_mutex == null or _watchdog_state.is_empty():
+		return
+	_watchdog_mutex.lock()
+	_watchdog_state["cancelled"] = true
+	_watchdog_mutex.unlock()
+
+
+func _stop_watchdog() -> void:
+	_cancel_watchdog()
+	if _watchdog_thread != null:
+		if _watchdog_thread.is_started():
+			_watchdog_thread.wait_to_finish()
+		_watchdog_thread = null
+	_watchdog_mutex = null
+	_watchdog_state = {}
+
+
+static func _watchdog_loop(mutex: Mutex, state: Dictionary) -> void:
+	var kill_at_ms: int = int(state["kill_at_ms"])
+	var message: String = str(state["message"])
+	while true:
+		mutex.lock()
+		var cancelled: bool = bool(state["cancelled"])
+		mutex.unlock()
+		if cancelled:
+			return
+		if Time.get_ticks_msec() >= kill_at_ms:
+			printerr("ERROR: " + message)
+			OS.kill(OS.get_process_id())
+			return
+		OS.delay_msec(WATCHDOG_POLL_MS)
+
+
 func _take_shot() -> void:
 	var path: String = get_option("nmg-shot")
 	await get_tree().create_timer(get_option("nmg-shot-after", "0").to_float(), true).timeout
+	if _quit_started:
+		return
 	await RenderingServer.frame_post_draw
+	if _quit_started:
+		return
 	_captured_image = _capture_image()
 	await _finish_shot(path, _captured_image)
 
@@ -317,11 +476,12 @@ func _finish_shot(path: String, image: Image) -> void:
 	await _shutdown(1)
 
 
-## Clean shutdown sequence shared by every quit NmgLaunch performs for a shot run.
+## Clean shutdown sequence shared by every quit NmgLaunch performs.
 func _shutdown(exit_code: int) -> void:
 	if _quit_started:
 		return
 	_quit_started = true
+	_cancel_watchdog()
 	about_to_quit.emit(exit_code)
 	var tree: SceneTree = get_tree()
 	if tree != null and tree.root != null:
@@ -340,7 +500,7 @@ func _shutdown(exit_code: int) -> void:
 				scene.get_parent().remove_child(scene)
 			scene.free()
 		await tree.process_frame
-		await tree.create_timer(SHUTDOWN_DRAIN_S, true).timeout
+		await tree.create_timer(SHUTDOWN_DRAIN_S, true, false, true).timeout
 		await tree.process_frame
 	if _quit_override.is_valid():
 		_quit_override.call(exit_code)
