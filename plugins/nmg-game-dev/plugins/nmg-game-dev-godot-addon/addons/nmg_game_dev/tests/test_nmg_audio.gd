@@ -1,7 +1,8 @@
 extends "res://addons/nmg_game_dev/tests/nmg_test_case.gd"
-## NmgAudio (#237, #323, #324): public surface, missing-sound single warning, music repeat/
+## NmgAudio (#237, #323, #324, #325): public surface, missing-sound single warning, music repeat/
 ## crossfade/loop/stinger duck, volumes persistence, region music, timed crossfade, Master/Music/
-## SFX bus routing, node-following sfx, caller-owned looping players, stream_for, current_music.
+## SFX bus routing, node-following sfx, caller-owned looping players, stream_for, current_music,
+## stop_all, and exit cleanup.
 
 const NmgAudioScript: GDScript = preload("res://addons/nmg_game_dev/audio/nmg_audio.gd")
 const NmgAudioTableScript: GDScript = preload("res://addons/nmg_game_dev/audio/nmg_audio_table.gd")
@@ -23,6 +24,7 @@ const METHODS: PackedStringArray = [
 	"stinger",
 	"region_music",
 	"set_volumes",
+	"stop_all",
 ]
 
 
@@ -847,5 +849,149 @@ func test_current_music_tracks_active_track_and_ignores_unknown() -> void:
 	var warnings: PackedStringArray = take_warnings()
 	check_eq(warnings.size(), 1, "unknown track warns once")
 	check_eq(audio.current_music(), &"ForestTheme", "current_music unchanged on unknown track")
+	await _discard(audio)
+	_restore_buses(saved_buses)
+
+
+func test_stop_all_stops_players_kills_fades_releases_streams_and_clears_state() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	_remove_saved_volumes()
+	var m1_path: String = _save_wav("StopM1")
+	var m2_path: String = _save_wav("StopM2")
+	var sfx_path: String = _save_wav("StopSfx")
+	var pos_path: String = _save_wav("StopPos")
+	var st_path: String = _save_wav("StopSt")
+	var table: Resource = _table({
+		"M1": m1_path,
+		"M2": m2_path,
+		"Sfx": sfx_path,
+		"Pos": pos_path,
+		"St": st_path,
+	})
+	var audio: Node = _audio(table, SETTINGS_PATH)
+	audio.set("crossfade_seconds", 2.0)
+	await _add(audio)
+	audio.set_volumes(0.7, 0.5, 0.8)
+	var saved_before: String = FileAccess.get_file_as_string(SETTINGS_PATH)
+
+	audio.music("M1")
+	audio.music("M2")
+	audio.sfx("Sfx")
+	audio.sfx("Pos", Vector3(2, 0, 0))
+	audio.stinger("St")
+	var pos_player: AudioStreamPlayer3D = null
+	for child: Node in audio.get_children():
+		if child is AudioStreamPlayer3D:
+			pos_player = child as AudioStreamPlayer3D
+	check(pos_player != null and pos_player.playing, "positional player playing before stop_all")
+	check(not (audio.get("_fades") as Dictionary).is_empty(), "fades running before stop_all")
+	check(audio.get("_ducked") == true, "ducked before stop_all")
+
+	audio.stop_all()
+
+	check_eq(audio.current_music(), &"", "current_music cleared")
+	check_eq(audio.get("_ducked"), false, "duck state cleared")
+	check((audio.get("_fades") as Dictionary).is_empty(), "fade bookkeeping cleared")
+	check(not is_instance_valid(pos_player), "positional player freed")
+	for child: Node in audio.get_children():
+		check(not (child is AudioStreamPlayer3D), "no positional player remains")
+		var player: AudioStreamPlayer = child as AudioStreamPlayer
+		if player != null:
+			check(not player.playing, "player stopped by stop_all")
+			check(player.stream == null, "player stream released by stop_all")
+	check_eq(
+		FileAccess.get_file_as_string(SETTINGS_PATH),
+		saved_before,
+		"settings_path untouched by stop_all",
+	)
+	await _discard(audio)
+	_remove_saved_volumes()
+	_restore_buses(saved_buses)
+
+
+func test_exit_tree_runs_stop_all_automatically() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	var m_path: String = _save_wav("ExitM")
+	var sfx_path: String = _save_wav("ExitSfx")
+	var pos_path: String = _save_wav("ExitPos")
+	var audio: Node = _audio(_table({"M": m_path, "Sfx": sfx_path, "Pos": pos_path}))
+	audio.set("crossfade_seconds", 2.0)
+	await _add(audio)
+	audio.music("M")
+	audio.sfx("Sfx")
+	audio.sfx("Pos", Vector3(1, 0, 0))
+	var pos_player: AudioStreamPlayer3D = null
+	for child: Node in audio.get_children():
+		if child is AudioStreamPlayer3D:
+			pos_player = child as AudioStreamPlayer3D
+
+	check(pos_player != null and pos_player.playing, "positional player playing before exit")
+	_tree().root.remove_child(audio)
+	check_eq(audio.current_music(), &"", "current_music cleared on exit")
+	check_eq(audio.get("_ducked"), false, "duck state cleared on exit")
+	check((audio.get("_fades") as Dictionary).is_empty(), "fades cleared on exit")
+	check(not is_instance_valid(pos_player), "positional freed on exit")
+	for child: Node in audio.get_children():
+		var player: AudioStreamPlayer = child as AudioStreamPlayer
+		if player != null:
+			check(not player.playing, "player stopped on exit")
+			check(player.stream == null, "stream released on exit")
+	audio.free()
+	_restore_buses(saved_buses)
+
+
+func test_playback_restarts_cleanly_after_stop_all() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	var m_path: String = _save_wav("RestartM")
+	var s_path: String = _save_wav("RestartS")
+	var u_path: String = _save_wav("RestartU")
+	var st_path: String = _save_wav("RestartSt")
+	var table: Resource = _table({"M": m_path, "S": s_path, "U": u_path, "St": st_path})
+	var audio: Node = await _add(_audio(table))
+	audio.music("M")
+	audio.stop_all()
+	audio.music("M")
+	var m_player: AudioStreamPlayer = _player_for(audio, load(m_path))
+	check(m_player != null and m_player.playing, "same track plays again after stop_all")
+	check_eq(audio.current_music(), &"M", "current_music updated on restart")
+	audio.sfx("S")
+	audio.ui("U")
+	audio.stinger("St")
+	check(_player_for(audio, load(s_path)) != null, "sfx works after stop_all")
+	check(_player_for(audio, load(u_path)) != null, "ui works after stop_all")
+	check(_player_for(audio, load(st_path)) != null, "stinger works after stop_all")
+	await _discard(audio)
+	_restore_buses(saved_buses)
+
+
+func test_stopped_music_does_not_restart_itself() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	var m_path: String = _save_wav("NoRestartM")
+	var st_path: String = _save_wav("NoRestartSt")
+	var audio: Node = await _add(_audio(_table({"M": m_path, "St": st_path})))
+	audio.music("M")
+	audio.stinger("St")
+	audio.stop_all()
+	for child: Node in audio.get_children():
+		var player: AudioStreamPlayer = child as AudioStreamPlayer
+		if player != null:
+			player.finished.emit()
+	await _tree().process_frame
+	for child: Node in audio.get_children():
+		var player: AudioStreamPlayer = child as AudioStreamPlayer
+		if player != null:
+			check(not player.playing, "stopped music does not restart after finished signal")
+	await _discard(audio)
+	_restore_buses(saved_buses)
+
+
+func test_stop_all_is_safe_before_ready_when_idle_and_repeated() -> void:
+	var saved_buses: Array[Dictionary] = _snapshot_buses()
+	var audio: Node = _audio(null)
+	audio.stop_all()
+	await _add(audio)
+	audio.stop_all()
+	audio.stop_all()
+	check_eq(audio.current_music(), &"", "idle repeated stop_all leaves current_music empty")
 	await _discard(audio)
 	_restore_buses(saved_buses)

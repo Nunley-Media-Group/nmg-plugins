@@ -20,6 +20,10 @@ extends Node
 ## stops, reuses, or frees; the caller starts, stops, and frees it. stream_for exposes the shared
 ## cached stream lookup with the same single warning per missing name, and current_music returns
 ## the active track name (empty when none has started).
+##
+## Cleanup (#325): stop_all stops every player owned by this component, kills fade tweens, frees
+## positional one-shot players, releases streams, and clears track and duck state. _exit_tree calls
+## stop_all automatically when the node leaves the tree or the game quits.
 
 const MIN_DB: float = -80.0
 const VOLUMES_SECTION: String = "volumes"
@@ -27,6 +31,7 @@ const MUSIC_PLAYERS: int = 2
 const MASTER_BUS: StringName = &"Master"
 const MUSIC_BUS: StringName = &"Music"
 const SFX_BUS: StringName = &"SFX"
+const EXIT_FLUSH_MS: int = 100
 
 ## Sound names to res:// paths, and region scene names to their theme.
 @export var table: NmgAudioTable
@@ -53,6 +58,7 @@ var _fades: Dictionary = {}
 var _ducked: bool = false
 var _warned: Dictionary = {}
 var _warned_buses: Dictionary = {}
+var _stopped_on_exit: bool = false
 
 
 ## Ensure the Music and SFX buses exist and send to Master. Existing buses, their order, sends,
@@ -75,6 +81,47 @@ func _ready() -> void:
 	call_deferred("region_music")
 
 
+func _exit_tree() -> void:
+	var was_playing: bool = _stopped_on_exit or _has_playing_player()
+	_stopped_on_exit = false
+	stop_all()
+	# Godot's AudioServer releases stopped AudioStreamPlaybacks asynchronously on its mix thread.
+	# Waiting one mix cycle after stopping on exit prevents ObjectDB/resource leak warnings.
+	if was_playing:
+		OS.delay_msec(EXIT_FLUSH_MS)
+
+
+## Stop every player owned by this component, kill running fade tweens, free positional one-shot
+## players, release held streams, and clear current track and duck state. Runs automatically when
+## this node leaves the tree. Safe before _ready, when idle, or called repeatedly. Saved volumes
+## and settings_path are untouched.
+func stop_all() -> void:
+	_music_name = &""
+	_ducked = false
+	for tween: Tween in _fades.values():
+		if tween != null and is_instance_valid(tween):
+			tween.kill()
+	_fades.clear()
+	for player: AudioStreamPlayer in _music_players:
+		if is_instance_valid(player):
+			player.stop()
+			player.stream = null
+	if _stinger_player != null and is_instance_valid(_stinger_player):
+		_stinger_player.stop()
+		_stinger_player.stream = null
+	for player: AudioStreamPlayer in _sfx_pool:
+		if is_instance_valid(player):
+			player.stop()
+			player.stream = null
+	for child: Node in get_children():
+		if child is AudioStreamPlayer3D:
+			var player_3d: AudioStreamPlayer3D = child as AudioStreamPlayer3D
+			player_3d.stop()
+			player_3d.stream = null
+			remove_child(player_3d)
+			player_3d.free()
+
+
 ## Play a sound effect. A zero position plays it without a place. Any other position plays it
 ## through an AudioStreamPlayer3D there, which is freed when it finishes.
 func sfx(sound_name: StringName, position: Vector3 = Vector3.ZERO) -> void:
@@ -95,6 +142,7 @@ func sfx(sound_name: StringName, position: Vector3 = Vector3.ZERO) -> void:
 	else:
 		player.position = position
 	player.finished.connect(player.queue_free)
+	player.tree_exiting.connect(_on_player_tree_exiting.bind(player))
 	player.play()
 
 
@@ -242,11 +290,13 @@ func _ensure_players() -> void:
 		player.bus = music_bus
 		add_child(player)
 		player.finished.connect(_on_music_finished.bind(player))
+		player.tree_exiting.connect(_on_player_tree_exiting.bind(player))
 		_music_players.append(player)
 	_stinger_player = AudioStreamPlayer.new()
 	_stinger_player.bus = _bus_if_present(SFX_BUS)
 	add_child(_stinger_player)
 	_stinger_player.finished.connect(_on_stinger_finished)
+	_stinger_player.tree_exiting.connect(_on_player_tree_exiting.bind(_stinger_player))
 
 
 func _bus_if_present(bus_name: StringName) -> StringName:
@@ -333,6 +383,7 @@ func _idle_player() -> AudioStreamPlayer:
 			return candidate
 	var player: AudioStreamPlayer = AudioStreamPlayer.new()
 	add_child(player)
+	player.tree_exiting.connect(_on_player_tree_exiting.bind(player))
 	_sfx_pool.append(player)
 	return player
 
@@ -375,13 +426,49 @@ func _on_fade_finished(player: AudioStreamPlayer) -> void:
 	_fades.erase(player)
 
 
+func _on_player_tree_exiting(player: Node) -> void:
+	if not is_instance_valid(player):
+		return
+	if player is AudioStreamPlayer:
+		var stream_player: AudioStreamPlayer = player as AudioStreamPlayer
+		if stream_player.playing:
+			_stopped_on_exit = true
+			stream_player.stop()
+		stream_player.stream = null
+	elif player is AudioStreamPlayer3D:
+		var player_3d: AudioStreamPlayer3D = player as AudioStreamPlayer3D
+		if player_3d.playing:
+			_stopped_on_exit = true
+			player_3d.stop()
+		player_3d.stream = null
+
+
+func _has_playing_player() -> bool:
+	for player: AudioStreamPlayer in _music_players:
+		if is_instance_valid(player) and player.playing:
+			return true
+	if _stinger_player != null and is_instance_valid(_stinger_player) and _stinger_player.playing:
+		return true
+	for player: AudioStreamPlayer in _sfx_pool:
+		if is_instance_valid(player) and player.playing:
+			return true
+	for child: Node in get_children():
+		if child is AudioStreamPlayer3D and (child as AudioStreamPlayer3D).playing:
+			return true
+	return false
+
+
 func _on_music_finished(player: AudioStreamPlayer) -> void:
-	if player == _music_players[_music_slot]:
+	if _music_name.is_empty():
+		return
+	if player == _music_players[_music_slot] and player.stream != null:
 		player.play()
 
 
 func _on_stinger_finished() -> void:
 	_ducked = false
+	if _music_name.is_empty():
+		return
 	_refresh_music_volume(crossfade_seconds)
 
 
