@@ -337,14 +337,23 @@ clips"). The contract for them:
   holding the armature only and exactly one sampled action. `<Clip>` is the bare clip name and
   matches `^[A-Za-z][A-Za-z0-9_]*$`. An action whose bare name breaks the pattern stops the export.
 - `Animations/nmg-animations.json` lists each clip's `name`, `file`, `asset_path`, `frame_start`,
-  `frame_end`, `frame_count`, `fps`, and `source`. A provenance clip's `source` is its library,
-  file, SHA-256, and source skeleton. An authored clip's `source` is `"authored"`. A built-in clip's
-  `source` has `library` `"builtin"`, `file` `null`, `skeleton` `"manny"`, and a `sha256` that is the
-  SHA-256 of the clip's pose definition (`docs/rigging-and-animation.md`, Built-in library).
+  `frame_end`, `frame_count`, `fps`, `loop`, and `source`. `loop` is a boolean resolved in order:
+  an explicit `nmg_loop` boolean custom property on the Blender action, an explicit `loop` boolean
+  on the library clip (recorded in provenance), the built-in clip definition's `loop` (recorded in
+  provenance), the looping-name default set (`Idle`, `FightIdle`, `Walk`, `Run`, `Down`, `Held`,
+  `Talk`, `Ride`), else `false`. A non-boolean `nmg_loop` or `loop` value stops the export with
+  `finalize.clip_loop_invalid` before any file is written. A provenance clip's `source` is its
+  library, file, SHA-256, and source skeleton. An authored clip's `source` is `"authored"`. A
+  built-in clip's `source` has `library` `"builtin"`, `file` `null`, `skeleton` `"manny"`, and a
+  `sha256` that is the SHA-256 of the clip's pose definition (`docs/rigging-and-animation.md`,
+  Built-in library).
 - In Godot, each clip file imports as an `AnimationLibrary` (its `.import` file sets
-  `importer="animation_library"`). The `Animations/` folder has no Desktop or Mobile split: both
-  variants share the same skeleton bone names, so both play the same libraries. Each clip's
-  animation and frame count (`round(length * fps)`) must match the sidecar.
+  `importer="animation_library"` and `_subresources.animations.<anim>.settings/loop_mode` to `1` for
+  `Animation.LOOP_LINEAR` when `loop` is `true`, or `0` for `Animation.LOOP_NONE` when `false`).
+  The `Animations/` folder has no Desktop or Mobile split: both variants share the same skeleton
+  bone names, so both play the same libraries. Each clip's animation, frame count
+  (`round(length * fps)`), and `loop_mode` must match the sidecar. Existing sidecars without `loop`
+  stay readable; rerunning finalize adds `loop` and updates `.import`.
 - A character with no clips has no `Animations/` folder.
 
 ## 8. Before you say it's done
@@ -499,6 +508,7 @@ needs an open editor.
 | `import_godot.mismatch` | A probed variant's mesh names, triangle counts, material slots, or bounds (within 1 mm) differ from its `nmg-asset.json`, or a terrain chunk is missing. The message names the mesh and the field. | Rerun finalize with `force` so the variant is re-exported and re-imported. If it persists, check the export settings in section 7. |
 | `import_godot.collision_mismatch` | A probed variant is missing a collision shape, has an extra or unexpected shape, or has the wrong body/shape type for its asset class. The message names the variant, the mesh, the expected shape type, and what was imported. | Rerun `import_godot` with `force` so the `.glb.import` settings are rewritten and Godot regenerates collision. |
 | `import_godot.terrain_height_mismatch` | A terrain scene's collision or chunk height range differs from the sidecar by more than 5 cm. | Re-export the terrain with `force`. If it persists, check the heightmap encoding and the spacing in `nmg-variants.json`. |
-| `import_anims.clip_mismatch` | An imported clip is absent from its `AnimationLibrary`, or its frame count differs from the sidecar. The message names the clip, the expected value, and the measured value. | Re-export the clip, then rerun `import_anims` with `force`. |
+| `import_anims.clip_mismatch` | An imported clip is absent from its `AnimationLibrary`, its frame count differs from the sidecar, or its `loop_mode` differs from the sidecar's `loop` value. The message names the clip, the expected value, and the measured value. | Re-export the clip, then rerun `import_anims` with `force`. |
+| `finalize.clip_loop_invalid` | An action's `nmg_loop` property or a library clip's `loop` field is not a boolean. Nothing was written. | Set `nmg_loop` / `loop` to a boolean (`true` or `false`) or remove it, then rerun finalize. |
 | `import_anims.failed` | The clip import or its probe failed. | Run `godot --headless --path game --import` and read its errors, confirm the clip `.glb` files exist, then rerun `import_anims`. |
 | `audio.ffmpeg_not_found` | A music import found no ffmpeg at `FFMPEG_BIN` or on `PATH`. Nothing was written under `game/`. | Install ffmpeg or set `FFMPEG_BIN` to its executable. |

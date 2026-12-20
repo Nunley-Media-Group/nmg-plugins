@@ -27,6 +27,10 @@ from ..variants_core.assets import ARMATURE_EXPORT_NAME, asset_armature, require
 from ..variants_core.export import RIG_GLB_OPTIONS
 
 PROVENANCE_KEY: Final = "nmg_animations"
+LOOP_PROPERTY_KEY: Final = "nmg_loop"
+LOOPING_CLIP_NAMES: Final[frozenset[str]] = frozenset(
+    {"Idle", "FightIdle", "Walk", "Run", "Down", "Held", "Talk", "Ride"}
+)
 CLIP_NAME_PATTERN: Final = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 ANIMATIONS_DIR: Final = "Animations"
 
@@ -137,11 +141,15 @@ def probe(collection_name: str) -> dict[str, Any]:
     resolution = resolve(collection_name)
     clips: list[dict[str, Any]] = []
     for name in sorted(resolution.clips):
+        action = resolution.clips[name]
+        entry = provenance.get(name)
+        loop = resolve_loop(name, action, entry)
         clips.append(
             {
                 "name": name,
-                "hash": clip_hash(rig, name, resolution.clips[name], provenance.get(name)),
+                "hash": clip_hash(rig, name, action, entry, loop=loop),
                 "valid_name": valid_clip_name(name),
+                "loop": loop,
             }
         )
     duplicates = [
@@ -174,6 +182,42 @@ def provenance_of(rig: bpy.types.Object) -> dict[str, dict[str, Any]]:
     return {str(name): entry for name, entry in data.items() if isinstance(entry, dict)}
 
 
+def resolve_loop(
+    clip_name: str,
+    action: Any,
+    provenance: Mapping[str, Any] | None,
+) -> bool:
+    """Resolve whether ``clip_name`` loops: ``nmg_loop``, provenance ``loop``, name default.
+
+    Raises ``finalize.clip_loop_invalid`` when an explicit ``nmg_loop`` property or provenance
+    ``loop`` entry is present and not a boolean.
+    """
+    if action is not None and LOOP_PROPERTY_KEY in action:
+        explicit = action.get(LOOP_PROPERTY_KEY)
+        if explicit is not None:
+            if not isinstance(explicit, bool):
+                raise AnimError(
+                    "finalize.clip_loop_invalid",
+                    f"Clip {clip_name} has a non-boolean {LOOP_PROPERTY_KEY} property "
+                    f"({explicit!r}), so nothing was exported.",
+                    f"Set {LOOP_PROPERTY_KEY} to a boolean (true/false) or remove it from the "
+                    "action, then rerun finalize.",
+                )
+            return explicit
+    if provenance is not None and "loop" in provenance and provenance["loop"] is not None:
+        prov_loop = provenance["loop"]
+        if not isinstance(prov_loop, bool):
+            raise AnimError(
+                "finalize.clip_loop_invalid",
+                f"Clip {clip_name} has a non-boolean loop value in provenance "
+                f"({prov_loop!r}), so nothing was exported.",
+                "Set loop to true or false (or omit it) in the clip's library entry or "
+                "provenance, then rerun finalize.",
+            )
+        return prov_loop
+    return clip_name in LOOPING_CLIP_NAMES
+
+
 def valid_clip_name(name: str) -> bool:
     """Return ``True`` when ``name`` may be a clip name: ``^[A-Za-z][A-Za-z0-9_]*$``."""
     return CLIP_NAME_PATTERN.match(name) is not None
@@ -189,13 +233,16 @@ def clip_hash(
     clip_name: str,
     action: bpy.types.Action,
     provenance: Mapping[str, Any] | None,
+    *,
+    loop: bool | None = None,
 ) -> str:
     """Return the SHA-256 of everything a clip's exported GLB depends on.
 
     The payload is the bare clip name, every F-curve through the action's slots (keyframe points,
     handles, interpolation, and modifiers), the rig's bones with parents and rest matrices, the
-    provenance entry, and the scene's frame rate.  A change to any of them changes the hash.
+    provenance entry, the resolved ``loop`` flag, and the scene's frame rate.
     """
+    resolved_loop = resolve_loop(clip_name, action, provenance) if loop is None else loop
     scene = bpy.context.scene
     slot = _slot_of(action, rig)
     payload: dict[str, Any] = {
@@ -203,6 +250,7 @@ def clip_hash(
         "curves": _curve_payload(_fcurves(action, slot)),
         "rig": _rig_payload(rig),
         "provenance": dict(provenance) if provenance is not None else None,
+        "loop": resolved_loop,
         "fps": scene.render.fps,
         "fps_base": scene.render.fps_base,
     }
@@ -266,6 +314,8 @@ def export_clips(
             )
     require_armature_name_free(rig)
     provenance = provenance_of(rig)
+    # Resolve every clip's loop flag before creating directories or writing any .glb (AC6).
+    loops = {name: resolve_loop(name, actions[name], provenance.get(name)) for name in names}
     out_dir.mkdir(parents=True, exist_ok=True)
     records: list[dict[str, Any]] = []
     for name in names:
@@ -278,6 +328,7 @@ def export_clips(
                 "name": name,
                 "file": file_name,
                 **measured,
+                "loop": loops[name],
                 "source": source if isinstance(source, dict) else "authored",
             }
         )

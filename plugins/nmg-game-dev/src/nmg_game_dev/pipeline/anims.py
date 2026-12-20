@@ -55,6 +55,7 @@ _SIDECAR_CLIP_FIELDS: Final = (
     "frame_end",
     "frame_count",
     "fps",
+    "loop",
     "source",
 )
 GodotRunnerFactory = Callable[[], "GodotRunner"]
@@ -197,7 +198,8 @@ def run_import_anims(
     from nmg_game_dev.godot.anims import (
         ClipPlan,
         check_compatible,
-        has_library_importer,
+        glb_animation_name,
+        has_clip_import_settings,
         import_clips,
         skeleton_not_found,
         verify_clips,
@@ -222,8 +224,12 @@ def run_import_anims(
         key = cache.key(_IMPORT, str(clip["output_hash"]), settings)
         entry = None if force else cache.get(key, job_dir=job_dir)
         file = folder / str(clip["file"])
-        if entry is not None and not has_library_importer(file):
-            # The .import was lost, so Godot would import the clip as a scene: import it again.
+        loop = bool(clip.get("loop", False))
+        anim_key = glb_animation_name(file, str(clip["name"]))
+        if entry is not None and not has_clip_import_settings(
+            file, loop=loop, animation_name=anim_key
+        ):
+            # The .import was lost or its loop_mode drifted: import the clip again.
             entry = None
         plans.append((clip, key, entry))
 
@@ -233,6 +239,7 @@ def run_import_anims(
             file=folder / str(clip["file"]),
             fps=float(clip["fps"]),
             expected_frames=int(clip["frame_end"]) - int(clip["frame_start"]),
+            loop=bool(clip.get("loop", False)),
         )
         for clip, _key, entry in plans
         if entry is None
@@ -342,6 +349,7 @@ def _clip_record(request: FinalizeRequest, item: Mapping[str, Any]) -> dict[str,
         "frame_end": int(item["frame_end"]),
         "frame_count": int(item["frame_count"]),
         "fps": float(item["fps"]),
+        "loop": bool(item.get("loop", False)),
         "source": item["source"],
         "output_hash": str(item["output_hash"]),
         "cache_hit": bool(item["cache_hit"]),
@@ -364,6 +372,7 @@ def _write_sidecar(request: FinalizeRequest, clips: Sequence[Mapping[str, Any]])
                 "frame_end": clip["frame_end"],
                 "frame_count": clip["frame_count"],
                 "fps": clip["fps"],
+                "loop": bool(clip.get("loop", False)),
                 "source": clip["source"],
             }
             for clip in clips

@@ -60,6 +60,9 @@ _BAKE_VERSION: Final = "2"
 # it, so assets finalized before per-class collision (#314) rerun import_godot without moving
 # _STEP_VERSION or invalidating earlier Blender steps.
 _COLLISION_VERSION: Final = "1"
+# Only the per-clip animation keys carry it, so clips cached before loop flags (#315) re-finalize
+# once without moving _STEP_VERSION or invalidating mesh steps.
+_ANIM_LOOP_VERSION: Final = "1"
 _REPO_ROOT: Final = Path(__file__).resolve().parents[3]
 _BUDGET_TABLE: Final = (
     _REPO_ROOT / "plugins" / "nmg-game-dev-blender-addon" / "utils" / "budgets.py"
@@ -289,6 +292,7 @@ def clip_settings_hash(step: StepName, request: FinalizeRequest, *, options: str
     settings: dict[str, object] = {
         "step": step,
         "version": _STEP_VERSION,
+        "loop_version": _ANIM_LOOP_VERSION,
         "collection": request.collection,
         "category": request.category,
         "export_root": str(request.export_root),

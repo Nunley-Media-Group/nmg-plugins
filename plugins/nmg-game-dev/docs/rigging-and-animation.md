@@ -198,13 +198,21 @@ The built-in clips are `Idle`, `FightIdle`, `Walk`, `Run`, `Punch1`, `Punch2`,
   names, and bakes nothing.
 - Each clip is an action named `<Clip>@SK_<Name>`. Baking a clip again replaces that
   rig's action with identical keys and provenance, and leaves other rigs' actions alone.
-- Clips play in place, with no root motion. `Idle`, `FightIdle`, `Walk`, and `Run`
-  loop. `Walk` and `Run` are authored as half cycles, and the second half is the
-  left/right mirror of the first.
+- Clips play in place, with no root motion. `Idle`, `FightIdle`, `Walk`, `Run`,
+  `Down`, `Held`, `Talk`, and `Ride` loop (`loop=True`); the remaining built-in clips
+  default to `loop=False`. `Walk` and `Run` are authored as half cycles, and the second
+  half is the left/right mirror of the first.
 - Every Manny bone is keyed in every built-in clip, so a clip never inherits a
   rotation left by the clip played before it. The rig is left in its rest pose.
 - Provenance is recorded like a file clip, with `library` `"builtin"`, `file`
-  `null`, `skeleton` `"manny"`, and a `sha256` of the clip's pose definition.
+  `null`, `skeleton` `"manny"`, `loop`, and a `sha256` of the clip's pose definition.
+- Finalize resolves each clip's boolean `loop` flag in order: an explicit boolean
+  `nmg_loop` custom property on the Blender action, an explicit boolean `loop` field
+  on the library clip (`library.json` or provenance), the built-in clip definition's
+  `loop` (recorded in provenance), the looping-name default set (`Idle`, `FightIdle`,
+  `Walk`, `Run`, `Down`, `Held`, `Talk`, `Ride`), else `false`. A non-boolean explicit
+  `nmg_loop` or `loop` value stops the export with `finalize.clip_loop_invalid` before
+  any file is written.
 
 Choose one library source: a `library_dir` folder, or `library="builtin"`.
 Passing both, neither, or any other `library` value fails with

@@ -225,7 +225,7 @@ import_godot → import_anims, and each step can also run alone:
 | `bake` | Blender, writes a copy | Checkpoint to `bake.blend` | Contract texture sets and the bake proof |
 | `variants` | Blender, writes a copy | `bake.blend` to `variants.blend` | Triangle counts per variant |
 | `export` | Blender, read-only | `variants.blend` to `<Variant>/<Name>.glb`, the PNG sets, both `nmg-asset.json` files, and `nmg-variants.json` | Pre-export contract report, gated by `quality.contract_failed` |
-| `export_anims` | Blender, read-only | `checkpoint.blend` (the session's current actions) to `Animations/A_<Name>_<Clip>.glb` and `nmg-animations.json` | One `.glb` per clip, cached per clip. Fails with `finalize.clip_rig_mismatch`, `finalize.clip_name_duplicate`, or `finalize.clip_name_invalid` before any file is written |
+| `export_anims` | Blender, read-only | `checkpoint.blend` (the session's current actions) to `Animations/A_<Name>_<Clip>.glb` and `nmg-animations.json` | One `.glb` per clip, cached per clip. Fails with `finalize.clip_rig_mismatch`, `finalize.clip_name_duplicate`, `finalize.clip_name_invalid`, or `finalize.clip_loop_invalid` before any file is written |
 | `reimport` | Blender, factory startup | Exported `.glb` files | Re-import report per variant, gated by `quality.reimport_mismatch` |
 | `import_godot` | Godot, headless | Material-variant `.tres` files, per-class collision `.glb.import` settings, then `--import` and the asset probe | Outputs `desktop_resource_path` and `mobile_resource_path` (`res://assets/<Category>/<Name>/<Variant>/<Name>.glb`) and the probe results (including per-variant `collision: {shape_type, count}`) under `imports`. Fails with `godot.not_found`, `import_godot.project_missing`, `import_godot.import_failed`, `import_godot.mismatch`, or `import_godot.collision_mismatch` |
 | `import_anims` | Godot, headless | Each changed clip's `.import` file (`importer="animation_library"`), then `--import` and the animation probe | Clip and frame-count check against the sidecar, failing with `import_anims.clip_mismatch` or `import_anims.failed`. Compatible-skeleton report |
@@ -248,14 +248,20 @@ each have an `Idle` (`docs/asset-contract.md`, section 7).
   Each file holds the armature only, no mesh, and exactly one action, sampled on every frame.
 - **Sidecar.** `nmg-animations.json` sits beside the clip files. The top level holds `asset` and
   `armature`. Each entry in `clips` holds `name`, `file`, `asset_path`, `frame_start`, `frame_end`,
-  `frame_count`, `fps`, and `source`. The `source` is the provenance `source` dict (`library`,
-  `file`, `sha256`, `skeleton`), or `"authored"` for a clip with no provenance.
+  `frame_count`, `fps`, `loop`, and `source`. `loop` resolves from the action's boolean `nmg_loop`
+  property, the library clip's `loop` field (or built-in clip provenance), the looping-name default
+  set (`Idle`, `FightIdle`, `Walk`, `Run`, `Down`, `Held`, `Talk`, `Ride`), else `false`. A
+  non-boolean explicit `nmg_loop` or `loop` value fails `export_anims` with
+  `finalize.clip_loop_invalid` before anything is written. The `source` is the provenance `source`
+  dict (`library`, `file`, `sha256`, `skeleton`), or `"authored"` for a clip with no provenance.
 - **Import.** For each changed clip, `import_anims` writes `A_<Name>_<Clip>.glb.import` with
-  `importer="animation_library"`, runs the headless import, and runs a probe that loads each clip as
-  an `AnimationLibrary`. The probe reports each clip's animation and its frame count
-  (`round(length * fps)`). A wrong or absent clip fails with `import_anims.clip_mismatch`, which
-  names the clip, the expected value, and the measured value. A probe failure fails with
-  `import_anims.failed`.
+  `importer="animation_library"` and sets `settings/loop_mode` to `1` (`Animation.LOOP_LINEAR`) when
+  `loop` is `true` or `0` (`Animation.LOOP_NONE`) when `false`. It runs the headless import and a
+  probe that loads each clip as an `AnimationLibrary`. The probe reports each clip's animation,
+  frame count (`round(length * fps)`), and `loop_mode`. A wrong or absent clip, frame count, or
+  `loop_mode` fails with `import_anims.clip_mismatch`, which names the clip, the expected value,
+  and the measured value. A probe failure fails with `import_anims.failed`. Changing only a clip's
+  `loop` value re-exports and re-imports only that clip.
 - **Compatible skeletons.** With `compatible_with`, every bone track in each clip must exist in each
   compatible character's Desktop skeleton. The probe reads the `Skeleton3D` bone names from that
   character's Desktop `.glb`. A missing character fails with `finalize.skeleton_not_found`, and a
@@ -503,9 +509,10 @@ Blender is resolved in this order: `BLENDER_BIN`, then `BLENDER_APP/Contents/Mac
 | `finalize.clip_name_invalid` | A clip's bare name (its action name minus any `@SK_<Name>` suffix) does not match `^[A-Za-z][A-Za-z0-9_]*$`. The message names it. Nothing was exported. | Rename the action to start with a letter and use only letters, digits, and underscores, then rerun. |
 | `finalize.clip_rig_mismatch` | An action on `SK_<Name>` carries an `@` suffix naming another rig, such as `Idle@SK_Cop` on `SK_StreetThug`. The message names each action. Nothing was exported. | Rename each action to `<Clip>@SK_<Name>` for this rig, or remove the suffix, then rerun finalize. |
 | `finalize.clip_name_duplicate` | Two actions on `SK_<Name>` give the same clip name, such as `Idle` and `Idle@SK_<Name>`. The message names the clip and both actions. Nothing was exported. | Keep one action per clip on `SK_<Name>`: delete or rename the extra action, then rerun finalize. |
+| `finalize.clip_loop_invalid` | An action's `nmg_loop` property or a library clip's `loop` field is not a boolean. Nothing was written. | Set `nmg_loop` / `loop` to a boolean (`true` or `false`) or remove it, then rerun finalize. |
 | `finalize.skeleton_not_found` | `import_anims` found no Desktop skeleton for the character, or a `compatible_with` target has none. | For the character, run `import_godot` first, then rerun. For a target, finalize that character first, or remove it from `compatible_with`. |
 | `finalize.skeleton_mismatch` | A clip has a bone track that a `compatible_with` target's skeleton lacks. The message lists the bones. | Only register characters rigged with the same bone names. |
-| `import_anims.clip_mismatch` | A clip is absent from its imported `AnimationLibrary`, or its frame count differs from the sidecar. The message names the clip, the expected value, and the measured value. | Re-export the clip, then rerun `import_anims` with `force`. |
+| `import_anims.clip_mismatch` | A clip is absent from its imported `AnimationLibrary`, its frame count differs from the sidecar, or its `loop_mode` differs from the sidecar's `loop` value. The message names the clip, the expected value, and the measured value. | Re-export the clip, then rerun `import_anims` with `force`. |
 | `import_anims.failed` | The clip import or the animation probe failed. | Run `godot --headless --path game --import` and read its errors, confirm the clip `.glb` files exist, then rerun `import_anims`. |
 | `mcp.blender.unreachable` | The Blender MCP session on `BLENDER_MCP_PORT` is not reachable. | Run `scripts/start-blender-mcp.sh`, then rerun. |
 

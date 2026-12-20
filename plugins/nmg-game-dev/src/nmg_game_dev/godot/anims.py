@@ -23,12 +23,27 @@ from typing import Any, Final, cast
 
 from nmg_game_dev.pipeline.errors import PipelineError
 
-from .project import parse_config, res_path
+from .project import (
+    apply_subresources,
+    extract_subresources,
+    godot_node_name,
+    has_importer,
+    read_glb_json,
+    res_path,
+)
 from .runner import GodotRunner, import_project, run_probe
 
 IMPORTER: Final = '"animation_library"'
+LOOP_NONE: Final = 0
+LOOP_LINEAR: Final = 1
+LOOP_MODE_SETTING: Final = "settings/loop_mode"
 PROBE: Final = "probe_anims.gd"
 _STAGE: Final = "import_anims"
+_LOOP_LABELS: Final[dict[int, str]] = {
+    LOOP_NONE: "LOOP_NONE (0)",
+    LOOP_LINEAR: "LOOP_LINEAR (1)",
+    2: "LOOP_PINGPONG (2)",
+}
 _MISMATCH_REMEDIATION: Final = (
     "Re-export the clip and rerun import_anims with force, so Godot rebuilds the animation "
     "library from the current .glb."
@@ -44,12 +59,31 @@ class ClipPlan:
         file: The clip ``.glb`` on disk.
         fps: The scene frame rate the clip was exported at.
         expected_frames: ``frame_end - frame_start``: Godot's animation length times fps.
+        loop: Whether the imported animation should use ``Animation.LOOP_LINEAR``.
     """
 
     name: str
     file: Path
     fps: float
     expected_frames: int
+    loop: bool = False
+
+
+def expected_loop_mode(loop: bool) -> int:
+    """Return Godot's ``Animation.LoopMode`` integer for ``loop``."""
+    return LOOP_LINEAR if loop else LOOP_NONE
+
+
+def glb_animation_name(clip: Path, fallback: str) -> str:
+    """Return the first animation's Godot key from ``clip``'s GLB JSON chunk, or ``fallback``."""
+    doc = read_glb_json(clip)
+    if doc is not None:
+        animations = doc.get("animations")
+        if isinstance(animations, list) and animations and isinstance(animations[0], dict):
+            raw = animations[0].get("name")
+            if isinstance(raw, str) and raw:
+                return godot_node_name(raw)
+    return godot_node_name(fallback)
 
 
 def import_settings_path(clip: Path) -> Path:
@@ -62,14 +96,84 @@ def has_library_importer(clip: Path) -> bool:
     settings = import_settings_path(clip)
     if not settings.is_file():
         return False
-    return parse_config(settings.read_text(encoding="utf-8")).get(("remap", "importer")) == IMPORTER
+    return has_importer(settings.read_text(encoding="utf-8"), IMPORTER)
 
 
-def write_library_importer(clip: Path) -> bool:
-    """Write the minimal ``.import`` selecting ``animation_library``. Returns whether it wrote."""
-    if has_library_importer(clip):
+def has_clip_import_settings(
+    clip: Path,
+    *,
+    loop: bool = False,
+    animation_name: str | None = None,
+) -> bool:
+    """Return ``True`` when ``clip``'s ``.import`` selects ``animation_library`` and ``loop``."""
+    settings = import_settings_path(clip)
+    if not settings.is_file():
         return False
-    import_settings_path(clip).write_text(f"[remap]\n\nimporter={IMPORTER}\n", encoding="utf-8")
+    text = settings.read_text(encoding="utf-8")
+    if not has_importer(text, IMPORTER):
+        return False
+    existing, _span = extract_subresources(text)
+    if existing is None:
+        return False
+    anim_key = animation_name if animation_name is not None else glb_animation_name(clip, clip.stem)
+    animations = existing.get("animations")
+    if not isinstance(animations, dict):
+        return False
+    entry = animations.get(anim_key)
+    if not isinstance(entry, dict):
+        return False
+    return entry.get(LOOP_MODE_SETTING) == expected_loop_mode(loop)
+
+
+def write_library_importer(
+    clip: Path,
+    *,
+    loop: bool | None = None,
+    animation_name: str | None = None,
+) -> bool:
+    """Write ``.import`` selecting ``animation_library`` and optional ``settings/loop_mode``.
+
+    Returns whether the file was written. Preserves unrelated keys (such as ``uid`` and Godot's
+    generated ``slice_*`` entries) when updating an existing ``.import``.
+    """
+    settings = import_settings_path(clip)
+    if loop is None:
+        if has_library_importer(clip):
+            return False
+        settings.write_text(f"[remap]\n\nimporter={IMPORTER}\n", encoding="utf-8")
+        return True
+
+    anim_key = animation_name if animation_name is not None else glb_animation_name(clip, clip.stem)
+    mode = expected_loop_mode(loop)
+    if has_clip_import_settings(clip, loop=loop, animation_name=anim_key):
+        return False
+
+    if not settings.is_file():
+        sub = {"animations": {anim_key: {LOOP_MODE_SETTING: mode}}}
+        text = apply_subresources(
+            f"[remap]\n\nimporter={IMPORTER}\n", sub, None, importer_literal=IMPORTER
+        )
+        settings.write_text(text, encoding="utf-8")
+        return True
+
+    text = settings.read_text(encoding="utf-8")
+    existing, span = extract_subresources(text)
+    merged: dict[str, Any] = dict(existing) if existing is not None else {}
+    raw_anims = merged.get("animations")
+    animations: dict[str, Any] = (
+        {k: dict(v) if isinstance(v, dict) else v for k, v in raw_anims.items()}
+        if isinstance(raw_anims, dict)
+        else {}
+    )
+    current_entry = animations.get(anim_key)
+    entry = dict(current_entry) if isinstance(current_entry, dict) else {}
+    entry[LOOP_MODE_SETTING] = mode
+    animations[anim_key] = entry
+    merged["animations"] = animations
+    updated = apply_subresources(text, merged, span, importer_literal=IMPORTER)
+    if updated == text:
+        return False
+    settings.write_text(updated, encoding="utf-8")
     return True
 
 
@@ -86,7 +190,8 @@ def import_clips(
     With no clips only the skeleton scenes are probed, and ``--import`` does not run.
     """
     for clip in clips:
-        write_library_importer(clip.file)
+        anim_key = glb_animation_name(clip.file, clip.name)
+        write_library_importer(clip.file, loop=clip.loop, animation_name=anim_key)
     if clips:
         import_project(runner, project, error_code="import_anims.failed", timeout=timeout)
     params = {
@@ -134,10 +239,26 @@ def verify_clips(clips: Sequence[ClipPlan], measured: Mapping[str, Any]) -> dict
                 remediation=_MISMATCH_REMEDIATION,
                 stage=_STAGE,
             )
+        expected_mode = expected_loop_mode(clip.loop)
+        measured_mode = entry.get("loop_mode")
+        if measured_mode != expected_mode:
+            raise PipelineError(
+                code="import_anims.clip_mismatch",
+                message=f"Clip {clip.name} loop mode: expected {_loop_label(expected_mode)}, "
+                f"measured {_loop_label(measured_mode)}.",
+                remediation=_MISMATCH_REMEDIATION,
+                stage=_STAGE,
+            )
         raw = entry.get("bones")
         names = cast(list[object], raw) if isinstance(raw, list) else []
         bones[clip.name] = sorted(str(bone) for bone in names)
     return bones
+
+
+def _loop_label(mode: object) -> str:
+    if isinstance(mode, int) and not isinstance(mode, bool) and mode in _LOOP_LABELS:
+        return _LOOP_LABELS[mode]
+    return str(mode)
 
 
 def check_compatible(
@@ -193,8 +314,14 @@ def skeleton_not_found(label: str, path: str, *, own: bool = False) -> PipelineE
 
 
 __all__ = [
+    "LOOP_LINEAR",
+    "LOOP_MODE_SETTING",
+    "LOOP_NONE",
     "ClipPlan",
     "check_compatible",
+    "expected_loop_mode",
+    "glb_animation_name",
+    "has_clip_import_settings",
     "has_library_importer",
     "import_clips",
     "import_settings_path",
