@@ -19,6 +19,7 @@ from nmg_game_dev.onboard.paths import framework_root
 from nmg_game_dev.onboard.report import format_report
 from nmg_game_dev.onboard.runner import run_onboard
 from nmg_game_dev.onboard.volumes import volumes_json
+from nmg_game_dev.providers import ProviderError
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -40,6 +41,16 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Folder for the texture models (default: TEXTURE_GEN_MODELS_DIR).",
+    )
+    install.add_argument(
+        "--providers",
+        default=None,
+        help="JSON object or path to a JSON file setting nmg-providers.json defaults and options.",
+    )
+    install.add_argument(
+        "--skip-local-models",
+        action="store_true",
+        help="Skip local mflux model install and disk/platform preflight checks.",
     )
     install.add_argument(
         "--refresh",
@@ -65,10 +76,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             framework=framework_root(env),
             game_dir=args.game_dir,
             models_dir=args.models_dir,
+            providers=args.providers,
+            skip_local_models=args.skip_local_models,
             refresh=args.refresh,
             env=env,
         )
-    except OnboardError as error:
+    except (OnboardError, ProviderError) as error:
         print(f"ERROR [{error.code}]: {error.message}", file=sys.stderr)
         print(f"Remediation: {error.remediation}", file=sys.stderr)
         return 1

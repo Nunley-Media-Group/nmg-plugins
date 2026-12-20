@@ -9,11 +9,16 @@ first, then follow the guides in order.
    start script and its SessionStart hook, the asset contract and the design contract, the Godot
    project in `game/` (`game/project.godot` with the Compatibility renderer for mobile and web, the
    `nmg_game_dev` add-on in `game/addons/nmg_game_dev/`, and `game/export_presets.cfg` with one
-   preset per ship target), the Blender add-on link, the two local texture models, `.gitignore`
-   entries for `.env`, `game/.godot/`, and `.nmg/` (the per-asset finalize records), and Git LFS tracking for binary assets (install Git LFS
+   preset per ship target), the Blender add-on link, `nmg-providers.json` (your default providers per
+   creative role), optionally the two local texture models (skippable with `--skip-local-models`),
+   `.gitignore` entries for `.env`, `.env.local`, `nmg-providers.local.json`, `game/.godot/`, and
+   `.nmg/` (the per-asset finalize records), and Git LFS tracking for binary assets (install Git LFS
    first; see below). It also creates `docs/design/` for your design docs, and reports whether Godot
-   4 (`GODOT_BIN`, then `godot` on PATH) and ffmpeg (`FFMPEG_BIN`, then PATH) were found. The `CLAUDE.md` block it writes routes Blender asset authoring and editing to `/model-asset`;
-   scene inspection and `/finalize-asset` runs are exempt (see [model-asset.md](../skills/model-asset.md)).
+   4 (`GODOT_BIN`, then `godot` on PATH) and ffmpeg (`FFMPEG_BIN`, then PATH) were found. The
+   `AGENTS.md` / `CLAUDE.md` block it writes routes Blender asset authoring and editing to
+   `/model-asset`, and directs agents to consult `nmg-providers.json` (`get_provider_config`) for
+   role defaults while honoring explicit per-request substitutions; scene inspection and
+   `/finalize-asset` runs are exempt (see [model-asset.md](../skills/model-asset.md)).
    See `skills/onboard-consumer/SKILL.md`.
 2. **Make your first asset.** [first-asset.md](first-asset.md) covers prompting for an asset, the
    review loop, the contract checks, texture sources, budget overrides, and import into Godot.
@@ -30,6 +35,23 @@ A project that was set up for the previous engine target converts to Godot with 
 `/convert-to-godot`. It onboards the Godot project, re-finalizes every asset from its Blender
 source, imports the audio, re-scaffolds the design backlog, and removes the old engine files only
 after every item converts. See [docs/skills/convert-to-godot.md](../skills/convert-to-godot.md).
+
+## Provider routing (`nmg-providers.json`)
+
+Committed `nmg-providers.json` stores your project's default provider for each creative role
+(`textures`, `art_2d`, `music`, `sfx`, `speech`, `models_3d`) plus optional provider settings
+(`options.local-mflux.model`: `flux2-klein-4b` or `z-image-turbo`; `options.lyria.surface`:
+`gemini` or `flow`). An optional git-ignored `nmg-providers.local.json` overrides any subset of
+defaults or options for your machine. Neither file stores API keys or billing credentials.
+
+Inspect the effective config with `python -m nmg_game_dev.providers show` or the
+`get_provider_config` MCP tool, and resolve one role with an optional per-request override via
+`python -m nmg_game_dev.providers resolve --role <role> [--override <provider>]`. Explicit prompt
+overrides never modify `nmg-providers.json` or `nmg-providers.local.json`.
+
+When neither `textures` nor `art_2d` defaults to `local-mflux`, `/onboard-consumer` asks whether to
+skip the 60 GiB local `mflux` model download (`--skip-local-models`). Re-runs without `--providers`
+(including `--refresh`) leave an existing `nmg-providers.json` untouched.
 
 ## Local texture models
 

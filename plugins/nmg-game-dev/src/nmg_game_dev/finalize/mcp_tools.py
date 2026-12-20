@@ -30,6 +30,7 @@ from nmg_game_dev.pipeline import records
 from nmg_game_dev.pipeline.errors import PipelineError
 from nmg_game_dev.pipeline.request import FinalizeRequest
 from nmg_game_dev.pipeline.steps import STEP_ORDER, parse_step
+from nmg_game_dev.providers import load_providers
 
 from .service import (
     FinalizeService,
@@ -345,6 +346,22 @@ def refresh_audio_table(project: str | None = None) -> dict[str, Any]:
     root = Path(project) if project else audio_paths.project_root()
     try:
         return {"refreshed_tables": refresh_tables(root)}
+    except PipelineError as error:
+        return {"error": error_dict(error)}
+
+
+def get_provider_config(project: str | None = None) -> dict[str, Any]:
+    """Return the effective merged provider routing config from ``nmg-providers.json`` (#340).
+
+    Merges committed ``nmg-providers.json`` with optional git-ignored ``nmg-providers.local.json``,
+    falling back to built-in defaults when neither file exists. ``project`` defaults to
+    ``PROJECT_DIR``, then ``CLAUDE_PROJECT_DIR``, else the working directory. Returns
+    ``{"version", "defaults", "options", "allowed", "sources"}``, or
+    ``{"error": {code, message, remediation, stage}}`` with ``providers.config_invalid``,
+    ``providers.unknown_role``, or ``providers.unknown_provider``.
+    """
+    try:
+        return load_providers(Path(project) if project else None).as_json()
     except PipelineError as error:
         return {"error": error_dict(error)}
 

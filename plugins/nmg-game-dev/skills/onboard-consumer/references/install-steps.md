@@ -11,12 +11,13 @@ item with the framework copy, reports `drift` when it differs, and leaves it unc
 | Check | Failure code |
 |-------|--------------|
 | `--game-dir` is a relative folder inside the consumer | `onboard.game_dir_invalid` |
-| `--models-dir`, or `TEXTURE_GEN_MODELS_DIR` | `onboard.models_dir_missing` |
+| `--models-dir`, or `TEXTURE_GEN_MODELS_DIR` (unless `--skip-local-models`) | `onboard.models_dir_missing` |
+| `--providers` JSON or file path is valid when supplied | `providers.config_invalid`, `providers.unknown_role`, `providers.unknown_provider` |
 | Framework sources present (Blender start script, asset contract, design contract, hook template, Godot add-on `plugin.cfg`, Blender manifest) | `onboard.framework_incomplete` |
 | `git` on PATH | `onboard.git_missing` |
 | `git-lfs` on PATH | `onboard.git_lfs_missing` |
-| When any model is missing: Apple Silicon macOS | `onboard.unsupported_platform` |
-| When any model is missing: at least 60 GiB free on the models volume | `onboard.insufficient_disk` |
+| When installing local models and any model is missing: Apple Silicon macOS | `onboard.unsupported_platform` |
+| When installing local models and any model is missing: at least 60 GiB free on the models volume | `onboard.insufficient_disk` |
 
 ## Steps
 
@@ -28,6 +29,7 @@ item with the framework copy, reports `drift` when it differs, and leaves it unc
 | `asset_contract` | `docs/nmg-game-dev/asset-contract.md` | Copy `docs/asset-contract.md` | Yes |
 | `design_contract` | `docs/nmg-game-dev/design-contract.md` | Copy `docs/design-contract.md` | Yes |
 | `design_dir` | `docs/design/` | Create the directory when absent. An existing directory is reported as is; its contents are never listed or changed. | No (directory only) |
+| `providers_config` | `nmg-providers.json` | When `--providers` is passed, validate and atomically write the merged config (`installed` or `refreshed`, `unchanged` if identical). Without `--providers`, write built-in defaults only when absent and preserve any existing file (`unchanged`). | No (preserved unless `--providers`) |
 | `agent_instructions:AGENTS.md` | `AGENTS.md` | Add the marked block once, or replace it in place. Creates the file if missing. | Block replaced in place |
 | `agent_instructions:CLAUDE.md` | `CLAUDE.md` | Same as AGENTS.md, only when the file already exists | Block replaced in place |
 | `godot_project` | `<game>/project.godot` | Create it when missing with `config_version=5`, `[application] config/name` (the consumer folder name), `[rendering] renderer/rendering_method.mobile="gl_compatibility"` and `renderer/rendering_method.web="gl_compatibility"`, `[editor_plugins] enabled=PackedStringArray("res://addons/nmg_game_dev/plugin.cfg")`, and `[autoload]` holding `NmgAssets="*res://addons/nmg_game_dev/nmg_assets.gd"` and `NmgLaunch="*res://addons/nmg_game_dev/nmg_launch.gd"` (the launch options, autoplay, and screenshot autoload, #251). On an existing file, each missing key is added (`refreshed`); every other line is kept. | Yes (the renderer, editor plugin, and both autoload keys) |
@@ -36,10 +38,10 @@ item with the framework copy, reports `drift` when it differs, and leaves it unc
 | `godot_binary` | none | Look for Godot 4: `GODOT_BIN`, then `godot` on PATH, then `/Applications/Godot.app`. `unchanged` "found at <path>", or `skipped` with "Install Godot 4 or set GODOT_BIN". | No (report only) |
 | `ffmpeg_binary` | none | Look for ffmpeg: `FFMPEG_BIN`, then PATH. `unchanged` "found at <path>", or `skipped` with "Install ffmpeg or set FFMPEG_BIN (needed to import music)". | No (report only) |
 | `blender_addon` | `$BLENDER_EXTENSIONS_DIR/nmg_game_dev_blender_addon` (outside the consumer) | Symlink to `<framework>/plugins/nmg-game-dev-blender-addon`. Default extensions dir: `~/Library/Application Support/Blender/5.2/extensions/user_default`. | Yes (link target) |
-| `texture_models` | `<models dir>/z-image-turbo-q4`, `<models dir>/flux2-klein-4b-q4` (outside the consumer) | For each missing model, run `mflux-save --model <id> --quantize 4 --path <models dir>/<id>-q4` with `HF_HOME=<models dir>/hf-cache`, one after the other. Runs `uv tool install mflux==0.24.0` first only when `mflux-save` is not on PATH. | Skipped when present |
-| `texture_env` | `.claude/settings.local.json` `env` | Set `TEXTURE_GEN_MODELS_DIR=<models dir>` and `HF_HOME=<models dir>/hf-cache`. Other keys are kept. | No (set to the resolved values) |
-| `texture_env_local` | `.env.local` | Set `TEXTURE_GEN_MODELS_DIR=<models dir>` and `HF_HOME=<models dir>/hf-cache` in dotenv form for non-Claude harnesses. Other lines are kept. | No (set to the resolved values) |
-| `gitignore_env` | `.gitignore` | Append `.env`, `.env.local`, `game/.godot/` (Godot's import cache, following `--game-dir`), and `.nmg/` (the per-asset finalize records and their log copies), creating `.gitignore` when missing. A line with or without a leading `/` counts as present, so a rerun adds nothing. | Skipped when present |
+| `texture_models` | `<models dir>/z-image-turbo-q4`, `<models dir>/flux2-klein-4b-q4` (outside the consumer) | When `--skip-local-models` is passed, reports `skipped`. Otherwise, for each missing model, run `mflux-save --model <id> --quantize 4 --path <models dir>/<id>-q4` with `HF_HOME=<models dir>/hf-cache`, one after the other. Runs `uv tool install mflux==0.24.0` first only when `mflux-save` is not on PATH. | Skipped when present or skipped |
+| `texture_env` | `.claude/settings.local.json` `env` | When `--skip-local-models` is passed, reports `skipped`. Otherwise set `TEXTURE_GEN_MODELS_DIR=<models dir>` and `HF_HOME=<models dir>/hf-cache`. Other keys are kept. | No (set to the resolved values) |
+| `texture_env_local` | `.env.local` | When `--skip-local-models` is passed, reports `skipped`. Otherwise set `TEXTURE_GEN_MODELS_DIR=<models dir>` and `HF_HOME=<models dir>/hf-cache` in dotenv form for non-Claude harnesses. Other lines are kept. | No (set to the resolved values) |
+| `gitignore_env` | `.gitignore` | Append `.env`, `.env.local`, `nmg-providers.local.json`, `game/.godot/` (Godot's import cache, following `--game-dir`), and `.nmg/` (the per-asset finalize records and their log copies), creating `.gitignore` when missing. A line with or without a leading `/` counts as present, so a rerun adds nothing. | Skipped when present |
 | `gitattributes_lfs` | `.gitattributes` | Add the marked `# nmg-game-dev:begin` … `# nmg-game-dev:end` block, which tracks the binary asset patterns in Git LFS (`.blend`, `.glb`, `.fbx`, `.obj`, `.abc`, `.usd`, `.usdz`, textures, audio, and video). Creates the file when missing. Lines outside the block are kept byte-for-byte. | Yes (managed block) |
 | `git_lfs_hooks` | `.git/hooks/pre-push` (the repository's hooks directory) | When the consumer is a git work tree and no `pre-push` hook mentions `git lfs`, run `git lfs install --local`. Outside a git work tree the step is `skipped` with the detail `not a git repository`. A non-zero exit raises `onboard.git_lfs_hooks_failed`. | No (installs once) |
 | `secret_scanner` | `scripts/nmg_secret_scan.py` | Copy `<framework>/src/nmg_game_dev/secrets/scan.py` byte-for-byte. The copy is stdlib-only, so the hook runs with no plugin or uv on the path. | Yes (whole file) |
