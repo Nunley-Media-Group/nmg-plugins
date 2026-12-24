@@ -19,6 +19,20 @@ GitHub `blocked-by` edges instead).
 
 [Repository-grounded summary of existing behavior, relevant files, and the gap.]
 
+## Impact Analysis
+
+### Code & Functionality Impact
+
+- **Impacted modules & files**: [affected files, classes/modules, interfaces, and callers/dependents]
+- **Boundaries & data/API/config impact**: [contracts, schemas, state, persistence, or config surfaces touched]
+- **Test suites impacted**: [unit, BDD, integration, or E2E suites requiring updates or new coverage]
+
+### User Experience Impact
+
+- **Affected user flows**: [end-to-end journeys, navigation, or interaction paths changed]
+- **States & edge cases**: [initial, loading, empty, error, offline, or boundary states affected]
+- **Accessibility, compatibility & regression risks**: [keyboard/screen-reader, responsive, light/dark, or backward-compatibility impact]
+
 ## Design Reference
 <!-- Optional — include only for UI/frontend issues with Stitch Canvas mockups or DESIGN.md; omit completely for non-UI issues. Resolve URLs with `stitch url project` / `stitch url node`. -->
 
@@ -53,7 +67,17 @@ GitHub `blocked-by` edges instead).
 
 - [Adjacent software behavior intentionally excluded from this issue]
 
-## Technical Notes
+## Implementation Guidance
 
-[Interface, data, security, compatibility, or verification constraints that affect implementation.]
+<!-- Architectural blueprint only — never paste implementation code dumps or diffs. -->
+
+### Technology & Stack Best Practices
+
+- [Idiomatic conventions, framework patterns, security/resilience norms, and repo tooling rules for this project's stack]
+
+### SOLID & Architecture Blueprint
+
+- **Responsibilities & boundaries (SRP/OCP)**: [target module ownership, extension points, and how to avoid God-file or blast-radius creep]
+- **Contracts & dependency seams (LSP/ISP/DIP)**: [narrow interfaces, injected dependencies, and offline test seams]
+- **Compatibility, rollout & verification constraints**: [cold-start/upgrade safety, migration/fallback strategy, and key Tier 1/Tier 2 proof points]
 ```

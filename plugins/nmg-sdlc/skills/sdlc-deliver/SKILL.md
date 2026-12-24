@@ -29,6 +29,10 @@ Resolve scripts relative to this plugin root (`<plugin-root>` = parent of `skill
   (derive `owner/repo` from `git remote get-url origin`; avoid GraphQL/`gh issue view`).
 - Read the repo's `AGENTS.md` (plus scoped subdir `AGENTS.md` in touched areas),
   `REVIEW.md`, `.agents/sdlc-hooks.json` (if present), and optional `steering/test-selection.md`.
+- **Optional `## Impact Analysis` & `## Implementation Guidance`**: When the issue includes
+  these sections, incorporate their impacted code/UX surfaces, stack best practices, and
+  SOLID boundaries into your plan and review checklist (older issues that omit them remain
+  fully supported; `Acceptance Criteria` remain authoritative).
 - **Optional Stitch Design Reference**: If the issue body contains a `## Design Reference`
   section or Stitch Canvas URLs (`https://stitch.google.com/projects/...`), run
   `node "<plugin-root>/scripts/stitch-design-ref.mjs" --project . --issue <N>` (or `--issue-body <path>`)
@@ -77,9 +81,11 @@ architectural, resilience, and rollout defects are fixed before running simulato
 1. Run `node "<plugin-root>/scripts/run-hooks.mjs" --project . --hook before:review` and inject
    any emitted `instruction` context into the reviewer prompt.
 2. Dispatch an independent read-only reviewer over `git diff <base>...HEAD` using
-   [reviewer-prompt.md](references/reviewer-prompt.md) against the issue's ACs, the universal
-   anti-slop delivery bar, repo `REVIEW.md`, and (when present) the fetched Stitch `DESIGN.md`
-   and target screen HTML from `stitch-design-ref.mjs` (or committed local fallback).
+   [reviewer-prompt.md](references/reviewer-prompt.md) against the issue's ACs,
+   optional `## Impact Analysis` and `## Implementation Guidance` (when present, skipping
+   cleanly on older issues), the universal anti-slop delivery bar, repo `REVIEW.md`, and
+   (when present) the fetched Stitch `DESIGN.md` and target screen HTML from
+   `stitch-design-ref.mjs` (or committed local fallback).
 3. Fix any valid findings, re-run Tier 1, and re-run delta review until `Verdict: PASS`.
 4. Commit clean reviewed code (if dirty) and record the `HEAD`-bound review stamp:
    `node "<plugin-root>/scripts/run-hooks.mjs" --project . --record-review --verdict PASS`
