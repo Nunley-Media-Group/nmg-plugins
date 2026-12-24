@@ -1,7 +1,8 @@
 ---
 name: sdlc-draft-issue
 description: >-
-  Interview the user after repo-grounded research and open-issue overlap checks,
+  Interview the user after repo-grounded impact analysis, stack/SOLID review,
+  open-issue overlap checks, and proactive Stitch Canvas updates for UI changes,
   then create or update well-defined GitHub issues with Given/When/Then
   acceptance criteria, explicit scope, enhancement/bug labels, optional
   milestones, and official REST blocked-by dependencies.
@@ -17,9 +18,19 @@ Turn a rough need or bug report into implementation-ready GitHub issue(s) so
 1. **Pre-draft hooks (`before:draft`)**: If `.agents/sdlc-hooks.json` exists, run
    `node "<plugin-root>/scripts/run-hooks.mjs" --project . --hook before:draft` and
    inject any emitted `instruction` context.
-2. **Investigate the repo read-only first**: Read `AGENTS.md` and search relevant
-   code paths before asking anything. Never ask the user questions the repo
-   already answers.
+2. **Investigate the repo read-only first**: Read `AGENTS.md`, `REVIEW.md`,
+   stack manifests/configs (e.g., `package.json`, `pubspec.yaml`,
+   `pyproject.toml`), relevant installed harness skills/docs, and impacted code
+   paths before asking anything. Never ask the user questions the repo already
+   answers. Trace:
+   - **Code & Functionality Impact**: Affected files, modules, interfaces,
+     callers/dependents, data/API/config boundaries, and impacted test suites.
+   - **User Experience Impact**: Affected end-to-end user flows, initial,
+     loading, empty, error, offline, and edge states, accessibility,
+     compatibility, and regression risks.
+   - **Stack & SOLID Constraints**: Repo-idiomatic technology best practices,
+     responsibility boundaries, dependency-injection/test seams, and rollout or
+     cold-start/upgrade constraints.
 3. **Scan open issues for overlaps**:
    - Run `node "<plugin-root>/scripts/find-overlapping-issues.mjs" --project . --query "<topic and key repo/module terms>"`
      (pass repeatable `--query` flags for synonyms or subsystem names; optional
@@ -60,20 +71,37 @@ Turn a rough need or bug report into implementation-ready GitHub issue(s) so
 5. **Optional milestone (when `VERSION` exists)**: Read root `VERSION` (`X.Y.Z`)
    and offer optional milestone `v{major} (current)` or `v{major+1} (next)` (or
    no milestone).
-6. **Focused interview**: Ask only about undiscoverable product behavior, edge
-   cases, and adjacent software scope (2–4 options per question, recommended
-   option first). For UI/frontend issues, ask whether a Google Stitch Canvas
-   project, target screen/node mockups, or `DESIGN.md` already exists.
+6. **Focused interview & proactive Stitch authoring (UI issues only)**:
+   - Ask only about undiscoverable product behavior, unresolved UX flows or
+     states, adjacent software scope, and genuine architectural or SOLID
+     trade-offs (2–4 options per question, recommended option first).
+   - **UI/frontend issues only**: Follow
+     [stitch-authoring.md](references/stitch-authoring.md) to probe
+     `stitch status --json`, discover any associated Stitch project, confirm the
+     target project (existing or newly created Canvas project) with the user,
+     and proactively generate or update the affected screen(s)/state variants
+     in Stitch Canvas using Canvas commands and `--etag` concurrency (never
+     default to legacy `stitch generate screen` on Canvas projects). If
+     `stitch` CLI is missing, unauthenticated, or fails to mutate Stitch, emit a
+     concise non-blocking warning, preserve any user-provided links or local
+     `DESIGN.md` fallback, and keep the repo working tree clean.
+   - **Non-UI issues**: Skip Stitch probing and prompting completely and omit
+     `## Design Reference`.
 7. **Draft & confirm**:
    - Fill [feature-template.md](references/feature-template.md) or
-     [bug-template.md](references/bug-template.md) with observable
-     Given/When/Then `AC1..ACk`, `FR1..FRn`, `Out of Scope`, and bounded
-     `Technical Notes` (no code dumps, no manual `Depends on` text in bodies).
-   - **Optional `## Design Reference` (UI/frontend issues only)**: When the issue
-     has Stitch Canvas mockups, a linked Stitch project, or a `DESIGN.md`,
-     populate `## Design Reference` with the Stitch `projectId`, target
-     screen/node IDs (and state variants/titles), clickable Stitch Canvas URLs
-     resolved via `stitch url project <id>` / `stitch url node <node-id> --project <id>`
+     [bug-template.md](references/bug-template.md) with `## Impact Analysis`
+     (`### Code & Functionality Impact` and `### User Experience Impact`),
+     `## Implementation Guidance` (`### Technology & Stack Best Practices` and
+     `### SOLID & Architecture Blueprint`), observable Given/When/Then
+     `AC1..ACk`, `FR1..FRn`, and `Out of Scope`.
+   - Express `## Implementation Guidance` strictly as an architectural blueprint
+     (impacted files/modules/boundaries, responsibility seams, DI/testability
+     contracts, stack patterns, and trade-offs) — **never** paste implementation
+     code dumps or manual `Depends on` text in issue bodies.
+   - **Optional `## Design Reference` (UI/frontend issues only)**: Populate
+     `## Design Reference` with the Stitch `projectId`, target screen/node IDs
+     (and state variants/titles), clickable Stitch Canvas URLs resolved via
+     `stitch url project <id>` / `stitch url node <node-id> --project <id>`
      (never guess URLs), and optional `DESIGN.md` reference. Omit
      `## Design Reference` completely on non-UI issues.
    - Present the complete draft issue(s) (or full proposed update diff when

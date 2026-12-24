@@ -18,7 +18,11 @@ the universal anti-slop delivery bar below, and the repository's `REVIEW.md` che
    error handler in the diff, verify a test assertion exercises both outcomes.
 3. **SOLID & Architecture Regressions**: Flag God-file/complexity creep, missing dependency
    injection/test seams, layer or circular-import violations, non-trivial duplicated logic
-   clones, and unjustified lint/type/analyzer suppressions.
+   clones, and unjustified lint/type/analyzer suppressions. When the issue includes
+   `## Impact Analysis` and/or `## Implementation Guidance`, also verify that listed code and
+   UX surfaces (including edge/error states and regression risks) were addressed and that the
+   diff follows the issue's stack best practices and SOLID boundaries; skip cleanly on older
+   issues that omit those sections, keeping `Acceptance Criteria` authoritative.
 4. **Resilience & Lifecycle Defects**: Flag outbound HTTP/network/subprocess calls missing
    wall-clock timeouts or cancellation, unguarded async callbacks after widget/component
    disposal or unmount, and blocking/serial startup or post-auth waterfalls.

@@ -33,6 +33,20 @@ cause in the repo, and keep bodies free of manual dependency lines.
 | **OS / Platform** | [only when relevant to reproduction] |
 | **Version / Commit** | [relevant version or commit] |
 
+## Impact Analysis
+
+### Code & Functionality Impact
+
+- **Impacted modules & files**: [affected files, callers/dependents, and related subsystems]
+- **Boundaries & data/API/config impact**: [contracts, persisted state, migrations, or config surfaces touched]
+- **Test suites impacted**: [regression unit, BDD, integration, or E2E suites requiring updates or new coverage]
+
+### User Experience Impact
+
+- **Affected user flows**: [end-to-end journeys or interactions affected by the bug and its fix]
+- **States & edge cases**: [initial, loading, empty, error, offline, or boundary states impacted]
+- **Accessibility, compatibility & regression risks**: [user-visible side effects, upgrade safety, or regression risks]
+
 ## Design Reference
 <!-- Optional — include only for UI/frontend bugs with Stitch Canvas mockups or DESIGN.md; omit completely for non-UI bugs. Resolve URLs with `stitch url project` / `stitch url node`. -->
 
@@ -66,4 +80,18 @@ cause in the repo, and keep bodies free of manual dependency lines.
 ## Out of Scope
 
 - [Adjacent improvement intentionally excluded from this fix]
+
+## Implementation Guidance
+
+<!-- Architectural blueprint only — never paste implementation code dumps or diffs. -->
+
+### Technology & Stack Best Practices
+
+- [Idiomatic conventions, error-handling/resilience patterns, and repo tooling rules for fixing this bug cleanly]
+
+### SOLID & Architecture Blueprint
+
+- **Root-cause boundary & modularity (SRP/OCP)**: [minimal surgical fix boundary, avoiding patch-stacking or God-file growth]
+- **Contracts & dependency seams (LSP/ISP/DIP)**: [interfaces, injected dependencies, and offline regression-test seams]
+- **Compatibility, rollout & verification constraints**: [cold-start/upgrade safety, fallback behavior, and key Tier 1/Tier 2 proof points]
 ```

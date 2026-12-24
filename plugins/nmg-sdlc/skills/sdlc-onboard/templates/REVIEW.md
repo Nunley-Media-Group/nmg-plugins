@@ -17,7 +17,9 @@ Cap **Nits** at 5 per review with clear fixes.
 - **Branch & error-path coverage**: Every new/changed conditional branch, fallback, or error
   handler has a test assertion exercising both outcomes.
 - **SOLID & architecture**: Flag God-file/complexity creep, missing dependency injection,
-  layer/import-cycle violations, duplicated logic clones, and unjustified lint/type suppressions.
+  layer/import-cycle violations, duplicated logic clones, unjustified lint/type suppressions,
+  and (when present on the issue) unaddressed `## Impact Analysis` code/UX surfaces or drift
+  from `## Implementation Guidance` stack/SOLID boundaries.
 - **Resilience & lifecycle**: Flag outbound HTTP/network calls missing wall-clock timeouts or
   cancellation, unguarded async callbacks after disposal/unmount, and blocking startup paths.
 - **Cold-start & upgrade safety**: Verify cold-start empty-cache behavior and fresh-install vs.
