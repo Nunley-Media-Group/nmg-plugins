@@ -142,6 +142,8 @@ architectural, resilience, and rollout defects are fixed before running simulato
      record a clear warning in the PR `Verification Summary` and evidence notes without fabricating
      visual parity; auto-merge remains allowed when Tier 1, review, and applicable non-Stitch Tier 2
      checks pass.)
-   - Run `after:merge` hooks if configured. If `origin/main` advances while open and conflicts in
-     version/CHANGELOG files, merge/rebase `origin/main`, re-run `bump-version.mjs` cleanly,
-     re-stamp `before:pr`, push, and merge.
+   - If `origin/main` advances while open and conflicts in version/CHANGELOG files, merge/rebase `origin/main`, re-run `bump-version.mjs` cleanly, re-stamp `before:pr`, push, and merge.
+   - Run `after:merge` hooks if configured (while still inside the delivery worktree).
+   - **Post-merge worktree cleanup**: Once the PR is confirmed merged to the remote default branch, move/target from the primary repository root (`cd <primary-repo-root>` in persistent-cwd shells) and run:
+     `node "<plugin-root>/scripts/cleanup-worktree.mjs" --project "<primary-repo-root>" --worktree "<worktree-path>" --pr <N>`
+     (primary checkouts no-op cleanly with `primary_worktree`; dirty, locked, unmerged, or unverifiable worktrees are preserved with a warning and manual cleanup command — never force-delete or report a merged PR as failed).

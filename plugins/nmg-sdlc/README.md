@@ -36,7 +36,7 @@ codex plugin add nmg-sdlc@nmg-plugins
 
 | Skill | Purpose |
 | --- | --- |
-| `sdlc-deliver` | Freeflow delivery for *"all issues for feature X"*, `#N #M`, `#N`, or current branch — enforces multi-layer BDD/unit tests, live Tier 2 proof, inspected visual/log evidence (including optional Google Stitch Canvas & `DESIGN.md` fidelity audits), fresh-context review against `REVIEW.md`, label-driven `bump-version.mjs`, and auto-merge (failing closed if Tier 2 cannot run on the host). |
+| `sdlc-deliver` | Freeflow delivery for *"all issues for feature X"*, `#N #M`, `#N`, or current branch — enforces multi-layer BDD/unit tests, live Tier 2 proof, inspected visual/log evidence (including optional Google Stitch Canvas & `DESIGN.md` fidelity audits), fresh-context review against `REVIEW.md`, label-driven `bump-version.mjs`, auto-merge (failing closed if Tier 2 cannot run on the host), and fail-safe post-merge worktree cleanup (`scripts/cleanup-worktree.mjs`). |
 | `sdlc-draft-issue` | Repo-grounded code/UX impact analysis, stack/SOLID architecture guidance, and open-issue overlap check (`scripts/find-overlapping-issues.mjs`) → reuse, update via REST `PATCH`, narrow, or create `enhancement`/`bug` GitHub issues with Given/When/Then ACs, proactive Google Stitch Canvas mockup updates and `## Design Reference` metadata for UI issues when available, and official REST `blocked-by` edges. |
 | `sdlc-onboard` | Scaffolds minimal `AGENTS.md` + `REVIEW.md` on new repos, or upgrades existing repositories to v6 by distilling useful steering and cleaning up legacy artifacts. |
 | `sdlc-retro` | Prune-first hygiene: trims stale/redundant rules from `AGENTS.md` and `REVIEW.md`, then extracts 1–3 high-signal rules from recent merged PRs. |
