@@ -64,10 +64,14 @@ See [verification-standards.md](references/verification-standards.md) for full d
 1. **Executable BDD + Multi-Layer Tests**: Map every issue Acceptance Criterion (`AC1..ACk`)
    to executable BDD scenarios (`*.feature` / behavioral tests) plus targeted unit/native
    tests across every touched runtime layer, adhering to SOLID/resilience/cold-start standards.
-2. **Stale Test Cleanup Sweep**: Sweep unit, widget, BDD, and E2E/integration tests,
+2. **Stale Test Cleanup Sweep**: Sweep unit, widget, BDD, native, and E2E/integration/robot tests,
    step definitions, helpers, and robots in touched and related areas — update out-of-date
    assertions or locators to match current behavior, and delete orphaned BDD step files,
-   dead helpers, skipped/disabled tests, and tests for removed behavior.
+   dead helpers, skipped/disabled tests, and tests for removed behavior. **Zero-waiver rule**:
+   never waive an encountered failing test (including "pre-existing" failures) across unit,
+   widget, BDD, native, or E2E/robot suites — inspect `git log` first to confirm latest product
+   intent, then fix either the drifted test or the regressed implementation until 100% of
+   encountered tests pass before declaring done or merging.
 3. **Run Tier 1 + Built-in Diff Hygiene & Hooks**:
    Run `node "<plugin-root>/scripts/run-hooks.mjs" --project . --hook verify:tier1` (runs
    built-in stack-agnostic diff hygiene first, then repo `before:verify:tier1` / `verify:tier1` /
@@ -87,6 +91,10 @@ architectural, resilience, and rollout defects are fixed before running simulato
    (when present) the fetched Stitch `DESIGN.md` and target screen HTML from
    `stitch-design-ref.mjs` (or committed local fallback).
 3. Fix any valid findings, re-run Tier 1, and re-run delta review until `Verdict: PASS`.
+   Do not waive any encountered failing test as "pre-existing" across unit, widget, BDD,
+   native, or E2E/robot suites — inspect `git log` first to confirm latest product intent, then
+   fix either the drifted test or the regressed implementation until 100% of encountered tests
+   pass before recording `PASS`, declaring done, or merging.
 4. Commit clean reviewed code (if dirty) and record the `HEAD`-bound review stamp:
    `node "<plugin-root>/scripts/run-hooks.mjs" --project . --record-review --verdict PASS`
    (`--record-review` fails closed with `working_tree_dirty` if disallowed uncommitted or untracked files exist.)

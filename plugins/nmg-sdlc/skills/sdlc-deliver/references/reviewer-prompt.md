@@ -52,7 +52,11 @@ the universal anti-slop delivery bar below, and the repository's `REVIEW.md` che
    changes live under `### Internal`.
 10. **Stale Test Hygiene**: Confirm out-of-date assertions/robots were updated rather than
     skipped or weakened, and flag any orphaned BDD step files, unreferenced test helpers,
-    skipped/dead tests, or tests for removed behavior left behind by the diff.
+    skipped/dead tests, or tests for removed behavior left behind by the diff. Flag as
+    `Important` (`Verdict: CHANGES_REQUIRED`) any PR or verification report that dismisses or
+    waives an encountered failing test (unit, widget, BDD, native, or E2E/robot) as
+    "pre-existing" without inspecting `git log` for latest product intent and fixing either
+    the drifted test or the regressed implementation so it passes.
 11. **Design Reference & Token Fidelity (Stitch / `DESIGN.md`, when present)**: When the
     issue includes `## Design Reference` or Stitch Canvas URLs, inspect the fetched `DESIGN.md`
     and target screen HTML (`stitch-design-ref.mjs` scratch outputs, or committed local fallback)

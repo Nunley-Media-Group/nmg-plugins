@@ -117,8 +117,17 @@ Only applies when the target issue includes a `## Design Reference` section or S
 
 Before requesting review, sweep touched and adjacent test suites so tests stay aligned with
 the current implementation:
-- Update out-of-date unit/widget/BDD assertions and E2E robots/locators broken by behavior or
+- Update out-of-date unit/widget/BDD/native assertions and E2E robots/locators broken by behavior or
   UI changes rather than skipping or weakening checks.
+- **Zero-waiver rule for encountered failing tests**: Across every suite (unit, widget, BDD,
+  native, and E2E/robot), **never** waive a failing test as "pre-existing", skip/disable it, or
+  weaken its assertions to get green. When any test fails:
+  1. Inspect `git log` for the affected test and implementation files first to confirm the latest
+     intentional product behavior.
+  2. Fix the **drifted test** if the implementation reflects the latest intent, or fix the
+     **regressed implementation** if the test reflects the latest intent.
+  3. Re-run until 100% of encountered tests pass before requesting review, declaring done, or
+     merging.
 - Delete orphaned BDD step files/definitions not invoked by any `.feature` scenario,
   unreferenced test helpers/fixtures, skipped/dead tests, and tests targeting removed behavior
   or deleted symbols.
