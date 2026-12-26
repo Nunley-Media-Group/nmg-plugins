@@ -31,10 +31,17 @@ the universal anti-slop delivery bar below, and the repository's `REVIEW.md` che
    preservation.
 6. **Rollout & Cutover Safety**: Flag breaking IaC, secret/env, DB schema/migration, API
    contract, or store-metadata changes that fail during staggered rollouts or missing config.
+   **Deploy & secret-plumbing parity**: Audit any new env var or secret added to app code, Helm
+   charts, or secret-sync scripts end-to-end through CI/CD deployment workflows and startup/error
+   telemetry.
 7. **Runtime Boundary Readiness & Proof**: Identify all changed HTTP, DB, UI, or native
    boundaries; confirm Tier 1 + diff hygiene passed and either list the exact Tier 2 live
    checks required next (when reviewing pre-Tier-2) or confirm Tier 2 + visual/log inspection
-   passed at the current `HEAD` (after any code edit).
+   passed at the current `HEAD` with a fresh `--record-tier2` stamp before merge.
+   - **Positive-path live proof**: Reject fail-open/hidden UI or HTTP `200` empty responses as
+     proof for a positive AC; split-PR activation PRs cannot mark UI/app Tier 2 `N/A`.
+   - **Producer-to-consumer contract proof**: Reject hand-crafted synthetic payloads that can
+     diverge in encoding, units, or precision — require real producer output fed to the consumer.
 8. **`REVIEW.md` & Security**: Flag any violation of `REVIEW.md` rules, injection/auth/secret
    leaks, swallowed errors, or unrelated edits.
 9. **Versioning Hygiene**: If the repo uses root `VERSION`, verify `VERSION`, `CHANGELOG.md`,

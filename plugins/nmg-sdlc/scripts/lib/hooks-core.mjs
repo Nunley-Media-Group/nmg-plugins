@@ -444,12 +444,9 @@ export function defaultHasBinary(name, { run = defaultRun, platform = process.pl
   return res?.status === 0;
 }
 
-export function isReviewStampValid(projectRoot, stamp, { run = defaultRun } = {}) {
-  const review = stamp?.review;
-  if (!review || review.verdict !== 'PASS' || !review.head) {
-    return { valid: false, reason: review ? `review_verdict_${String(review.verdict ?? 'missing').toLowerCase()}` : 'missing_review_stamp' };
-  }
+const VALID_TIER2_VERDICTS = new Set(['PASS', 'NOT_APPLICABLE']);
 
+function validateHeadBoundStamp(projectRoot, entry, { run = defaultRun, kind, headKey }) {
   const currentHead = getHeadSha(projectRoot, run);
   if (!currentHead) {
     return { valid: false, reason: 'missing_git_head' };
@@ -457,39 +454,63 @@ export function isReviewStampValid(projectRoot, stamp, { run = defaultRun } = {}
 
   const dirtyFiles = getDirtyFiles(projectRoot, run);
   const allowedFiles =
-    review.versionBump?.baseHead === review.head
-      ? new Set((review.versionBump.allowedFiles ?? []).map(normalizePosixPath))
+    entry.versionBump?.baseHead === entry.head
+      ? new Set((entry.versionBump.allowedFiles ?? []).map(normalizePosixPath))
       : new Set();
 
-  if (currentHead === review.head) {
+  if (currentHead === entry.head) {
     const disallowedDirty = dirtyFiles.filter((f) => !allowedFiles.has(f));
     if (disallowedDirty.length > 0) {
-      return { valid: false, reason: 'post_review_working_tree_dirty', files: disallowedDirty };
+      return { valid: false, reason: `post_${kind}_working_tree_dirty`, files: disallowedDirty };
     }
-    return { valid: true, reason: 'head_matches', currentHead, reviewHead: review.head };
+    return { valid: true, reason: 'head_matches', currentHead, [headKey]: entry.head };
   }
 
-  if (review.versionBump?.baseHead !== review.head) {
-    return { valid: false, reason: 'review_head_mismatch', currentHead, reviewHead: review.head };
+  if (entry.versionBump?.baseHead !== entry.head) {
+    return { valid: false, reason: `${kind}_head_mismatch`, currentHead, [headKey]: entry.head };
   }
 
-  const diffRes = run('git', ['diff', '--name-only', review.head, currentHead], { cwd: projectRoot });
+  const diffRes = run('git', ['diff', '--name-only', entry.head, currentHead], { cwd: projectRoot });
   if (diffRes?.status !== 0) {
-    return { valid: false, reason: 'review_diff_failed', currentHead, reviewHead: review.head };
+    return { valid: false, reason: `${kind}_diff_failed`, currentHead, [headKey]: entry.head };
   }
 
-  const committedSinceReview = splitLines(diffRes.stdout).map(normalizePosixPath);
-  const disallowedCommitted = committedSinceReview.filter((f) => !allowedFiles.has(f));
+  const committedSince = splitLines(diffRes.stdout).map(normalizePosixPath);
+  const disallowedCommitted = committedSince.filter((f) => !allowedFiles.has(f));
   const disallowedDirty = dirtyFiles.filter((f) => !allowedFiles.has(f));
-  if (committedSinceReview.length === 0 || disallowedCommitted.length > 0 || disallowedDirty.length > 0) {
+  if (committedSince.length === 0 || disallowedCommitted.length > 0 || disallowedDirty.length > 0) {
     return {
       valid: false,
-      reason: 'post_review_code_changed',
+      reason: `post_${kind}_code_changed`,
       files: [...new Set([...disallowedCommitted, ...disallowedDirty])],
     };
   }
 
-  return { valid: true, reason: 'version_bump_only_since_review', currentHead, reviewHead: review.head };
+  return { valid: true, reason: `version_bump_only_since_${kind}`, currentHead, [headKey]: entry.head };
+}
+
+export function isReviewStampValid(projectRoot, stamp, { run = defaultRun } = {}) {
+  const review = stamp?.review;
+  if (!review || review.verdict !== 'PASS' || !review.head) {
+    return { valid: false, reason: review ? `review_verdict_${String(review.verdict ?? 'missing').toLowerCase()}` : 'missing_review_stamp' };
+  }
+  return validateHeadBoundStamp(projectRoot, review, { run, kind: 'review', headKey: 'reviewHead' });
+}
+
+export function isTier2StampValid(projectRoot, stamp, { run = defaultRun } = {}) {
+  const tier2 = stamp?.tier2;
+  if (!tier2 || !tier2.head) {
+    return { valid: false, reason: 'missing_tier2_stamp' };
+  }
+  if (!VALID_TIER2_VERDICTS.has(tier2.verdict)) {
+    return { valid: false, reason: `tier2_verdict_${String(tier2.verdict ?? 'missing').toLowerCase()}` };
+  }
+  const evidence = typeof tier2.evidence === 'string' ? tier2.evidence.trim() : '';
+  if (!evidence) {
+    return { valid: false, reason: 'missing_tier2_evidence' };
+  }
+  const result = validateHeadBoundStamp(projectRoot, tier2, { run, kind: 'tier2', headKey: 'tier2Head' });
+  return result.valid ? { ...result, verdict: tier2.verdict } : result;
 }
 
 export function isEventStampFresh(projectRoot, eventStamp, { stamp = null, run = defaultRun } = {}) {
@@ -498,16 +519,18 @@ export function isEventStampFresh(projectRoot, eventStamp, { stamp = null, run =
   if (!currentHead) return false;
 
   const dirtyFiles = getDirtyFiles(projectRoot, run);
-  const allowedVersionFiles =
-    stamp?.review?.versionBump?.baseHead === eventStamp.head
-      ? new Set((stamp.review.versionBump.allowedFiles ?? []).map(normalizePosixPath))
-      : new Set();
+  const versionBump = [stamp?.review?.versionBump, stamp?.tier2?.versionBump].find(
+    (vb) => vb?.baseHead === eventStamp.head,
+  );
+  const allowedVersionFiles = versionBump
+    ? new Set((versionBump.allowedFiles ?? []).map(normalizePosixPath))
+    : new Set();
 
   if (eventStamp.head === currentHead) {
     return dirtyFiles.every((f) => allowedVersionFiles.has(f));
   }
 
-  if (stamp?.review?.versionBump?.baseHead !== eventStamp.head) {
+  if (!versionBump) {
     return false;
   }
 

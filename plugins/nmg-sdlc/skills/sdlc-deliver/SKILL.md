@@ -99,6 +99,13 @@ architectural, resilience, and rollout defects are fixed before running simulato
 2. **Tier 2 (mandatory for runtime/UI/API/DB/native boundaries)**: Prove the reviewed `HEAD`
    **live** against the real running stack, simulator/emulator/head-unit, or browser. Never
    treat mocked unit tests alone as boundary proof.
+   - **Positive-path live proof & split-PR activation**: Fail-soft/hidden UI or HTTP `200`
+     empty responses never satisfy a positive AC. When a feature is split across PRs (UI
+     dark-launch + data/backend activation), the activation PR cannot mark UI/app Tier 2 `N/A`
+     and must prove the live visible end-to-end flow.
+   - **Producer-to-consumer contract proof**: Integration tests crossing producer → consumer
+     boundaries must feed real producer output into the consumer rather than hand-crafted
+     synthetic payloads that can diverge in encoding, units, or precision.
 3. **Capture & Self-Inspect Evidence**: For UI, mobile, web, or head-unit changes, capture
    real screenshots and/or screen recordings and **actively inspect the images, video frames,
    and runtime/crash logs** before claiming done. When the issue includes a `## Design Reference`
@@ -108,8 +115,13 @@ architectural, resilience, and rollout defects are fixed before running simulato
    classic PNGs) across placement, spacing, contrast, expanded/collapsed states, and light/dark
    parity, and record explicit visual-parity evidence in the PR `AC → Verification Evidence` table.
 4. **Tier 3 (only if requested or pre-release)**: Full multi-platform / full E2E suite.
-5. Run `after:verify:tier2` hooks if configured. If Tier 2 required any code fix, re-run Tier 1,
-   delta fresh-context review (`--record-review --verdict PASS`), and Tier 2.
+5. **Record the `HEAD`-bound Tier 2 stamp**:
+   `node "<plugin-root>/scripts/run-hooks.mjs" --project . --record-tier2 --verdict PASS --evidence "<concrete proof>"`
+   (or `--verdict NOT_APPLICABLE --evidence "<reason>"` for pure refactors/helpers with no
+   runtime boundary). Empty or missing `--evidence` fails closed.
+6. Run `after:verify:tier2` hooks if configured. If Tier 2 required any code fix, both the
+   `review` and `tier2` stamps are invalidated — re-run Tier 1, delta fresh-context review
+   (`--record-review --verdict PASS`), Tier 2, and `--record-tier2`.
 
 ## 6. Version, Pre-Push, PR & Auto-Merge
 
@@ -119,8 +131,8 @@ architectural, resilience, and rollout defects are fixed before running simulato
    - User-facing bullets fail closed (`changelog_internal_leak`) if they mention internal tooling, code identifiers, file paths, or infrastructure; uncurated fallbacks default safely to `### Internal`.
    - Automatically runs `before:version` hooks before file mutation and `after:version` hooks
      immediately after writing `VERSION`/`CHANGELOG.md`/mirrors.
-   - Preserves a valid prior `HEAD` review stamp when only `VERSION`, `CHANGELOG.md`, declared
-     mirrors, and `after:version` hook outputs changed.
+   - Preserves valid prior `HEAD` `review` and `tier2` stamps when only `VERSION`, `CHANGELOG.md`,
+     declared mirrors, and `after:version` hook outputs changed.
    - `bug` → `patch`; `enhancement` or unmatched → `minor`; `major` only when explicitly authorized.
    - Fails closed if `BREAKING` appears without explicit major authorization or on `undeclared_mirrors`.
 2. **Pre-PR / Pre-Push Gates (`before:pr`, `pre-push`)**:
@@ -133,8 +145,9 @@ architectural, resilience, and rollout defects are fixed before running simulato
    then run `after:pr` hooks if configured.
 4. **CI & Merge Policy (`before:merge`, `after:merge`)**:
    - Run `before:merge` hooks if configured, ensure required CI checks are green, and **auto-merge**
-     once Tier 1 + applicable Tier 2 + fresh-context review stamp + hooks + CI are green (`pretool-guard.mjs`
-     enforces hooks, `VERSION` bump, and `HEAD` review stamp deterministically).
+     once Tier 1 + applicable Tier 2 + fresh-context review stamp + Tier 2 stamp + hooks + CI are
+     green (`pretool-guard.mjs` deterministically enforces hooks, `VERSION` bump, `HEAD` `review`
+     stamp, and `HEAD` `tier2` stamp before merge).
    - **Fail closed on missing Tier 2 or `unrunnable` hooks (exit `3`)**: If required Tier 2 proof
      or platform-mismatched hooks could not run on this host, **do not auto-merge** — leave the PR
      open, list the unrunnable items in the PR Evidence table, and prompt the user to run them on

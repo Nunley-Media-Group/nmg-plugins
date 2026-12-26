@@ -16,10 +16,10 @@ Closes #<N>
 
 ## Verification Summary
 - **Tier 1 & Diff Hygiene**: `<commands>` + `run-hooks.mjs --hook verify:tier1` — passed
-- **Anti-Slop Review Checks**: SOLID/architecture, resilience/timeouts/disposal, cold-start/upgrade, rollout safety — audited (`0` Important findings remaining)
+- **Anti-Slop Review Checks**: SOLID/architecture, resilience/timeouts/disposal, cold-start/upgrade, rollout & deploy/secret-plumbing parity — audited (`0` Important findings remaining)
 - **Repo Hooks (`before:pr` / `pre-push`)**: `<passed | skipped (docs/assets only) | unrunnable on <platform>: <hook ids>>`
 - **Fresh-Context Review Stamp**: `PASS` at `<short-sha>` (via `run-hooks.mjs --record-review --verdict PASS`)
-- **Tier 2**: `<live stack / simulator / browser case, or "N/A — <reason>">` (note if unrunnable on cloud host; do not auto-merge)
+- **Tier 2**: `<PASS | NOT_APPLICABLE>` at `<short-sha>` (via `run-hooks.mjs --record-tier2`) — `<live stack / simulator / browser / positive-path & contract proof, or reason>` (note if unrunnable on cloud host; do not auto-merge)
 - **Visual / Log Inspection**: `<screenshots/video reviewed + crash/error logs clean, or N/A>`
 - **Design Reference / Stitch Parity**: `<verified against Stitch project <id> (nodes: <ids>) & DESIGN.md, warning: stitch CLI unavailable/unauthenticated (<local fallback used | skipped>), or N/A (non-UI issue)>`
 - **Version**: `<X.Y.Z>` (`<patch|minor|major>`) or `N/A (no VERSION file)`

@@ -16,6 +16,7 @@ import {
   isDocsAndAssetsOnlyDiff,
   isEventStampFresh,
   isReviewStampValid,
+  isTier2StampValid,
   loadHooksConfig,
   matchesAnyPath,
   normalizePlatform,
@@ -354,12 +355,51 @@ export function recordReviewStamp({
   };
 }
 
+export function recordTier2Stamp({
+  projectRoot,
+  verdict,
+  evidence = '',
+  run = defaultRun,
+  now = () => new Date(),
+} = {}) {
+  const normalizedVerdict = String(verdict ?? '').trim().toUpperCase();
+  if (normalizedVerdict !== 'PASS' && normalizedVerdict !== 'NOT_APPLICABLE') {
+    throw new HookConfigError('invalid_tier2_verdict', `Verdict must be PASS or NOT_APPLICABLE (got "${verdict ?? ''}").`);
+  }
+  const trimmedEvidence = String(evidence ?? '').trim();
+  if (!trimmedEvidence) {
+    throw new HookConfigError('missing_tier2_evidence', 'Non-empty --evidence is required when recording a Tier 2 stamp.');
+  }
+  const resolvedRoot = path.resolve(projectRoot);
+  const head = getHeadSha(resolvedRoot, run);
+  const stampPath = getStampPath(resolvedRoot, run);
+  if (!head || !stampPath) {
+    throw new HookConfigError('git_repo_required', `Cannot record Tier 2 stamp outside a git repository with HEAD (${resolvedRoot}).`);
+  }
+
+  const stamp = readStamp(stampPath);
+  stamp.tier2 = {
+    verdict: normalizedVerdict,
+    head,
+    evidence: trimmedEvidence,
+    recordedAt: now().toISOString(),
+  };
+  writeStamp(stampPath, stamp);
+
+  return {
+    ok: true,
+    stampPath,
+    tier2: stamp.tier2,
+  };
+}
+
 export function getHookStatus({ projectRoot, run = defaultRun } = {}) {
   const resolvedRoot = path.resolve(projectRoot);
   const head = getHeadSha(resolvedRoot, run);
   const stampPath = getStampPath(resolvedRoot, run);
   const stamp = readStamp(stampPath);
   const reviewValidity = isReviewStampValid(resolvedRoot, stamp, { run });
+  const tier2Validity = isTier2StampValid(resolvedRoot, stamp, { run });
   const events = {};
   for (const [ev, entry] of Object.entries(stamp.events ?? {})) {
     events[ev] = {
@@ -374,6 +414,9 @@ export function getHookStatus({ projectRoot, run = defaultRun } = {}) {
     review: stamp.review ?? null,
     reviewValid: reviewValidity.valid,
     reviewValidity,
+    tier2: stamp.tier2 ?? null,
+    tier2Valid: tier2Validity.valid,
+    tier2Validity,
     events,
   };
 }
@@ -383,6 +426,7 @@ function usage() {
     'Usage:\n' +
     '  run-hooks.mjs --project <dir> --hook <event> [--base <ref>]\n' +
     '  run-hooks.mjs --project <dir> --record-review --verdict <PASS|CHANGES_REQUIRED> [--notes "<text>"]\n' +
+    '  run-hooks.mjs --project <dir> --record-tier2 --verdict <PASS|NOT_APPLICABLE> --evidence "<text>"\n' +
     '  run-hooks.mjs --project <dir> --status\n'
   );
 }
@@ -408,8 +452,10 @@ export function runCli(
         hook: { type: 'string' },
         base: { type: 'string' },
         'record-review': { type: 'boolean', default: false },
+        'record-tier2': { type: 'boolean', default: false },
         verdict: { type: 'string' },
         notes: { type: 'string', default: '' },
+        evidence: { type: 'string', default: '' },
         status: { type: 'boolean', default: false },
         help: { type: 'boolean', default: false },
       },
@@ -427,6 +473,17 @@ export function runCli(
   }
 
   try {
+    const modeCount = [
+      values.status,
+      values['record-review'],
+      values['record-tier2'],
+      Boolean(values.hook),
+    ].filter(Boolean).length;
+    if (modeCount > 1) {
+      stderr.write(`Argument error: --hook, --record-review, --record-tier2, and --status are mutually exclusive.\n${usage()}`);
+      return 2;
+    }
+
     if (values.status) {
       const result = getHookStatus({ projectRoot: values.project, run });
       stdout.write(`${JSON.stringify(result, null, 2)}\n`);
@@ -445,8 +502,20 @@ export function runCli(
       return 0;
     }
 
+    if (values['record-tier2']) {
+      const result = recordTier2Stamp({
+        projectRoot: values.project,
+        verdict: values.verdict,
+        evidence: values.evidence,
+        run,
+        now,
+      });
+      stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      return 0;
+    }
+
     if (!values.hook) {
-      stderr.write(`Argument error: --hook, --record-review, or --status is required.\n${usage()}`);
+      stderr.write(`Argument error: --hook, --record-review, --record-tier2, or --status is required.\n${usage()}`);
       return 2;
     }
 

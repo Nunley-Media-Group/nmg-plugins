@@ -10,6 +10,7 @@ import {
   getDirtyFiles,
   getStampPath,
   isReviewStampValid,
+  isTier2StampValid,
   loadHooksConfig,
   normalizePosixPath,
   readStamp,
@@ -466,6 +467,7 @@ export function bumpProjectVersion({
   let hooksConfig = null;
   let stampPath = null;
   let hadValidReview = false;
+  let hadValidTier2 = false;
   let preDirty = new Set();
 
   if (!dryRun) {
@@ -473,7 +475,8 @@ export function bumpProjectVersion({
     if (stampPath) {
       const existingStamp = readStamp(stampPath);
       hadValidReview = isReviewStampValid(projectRoot, existingStamp, { run }).valid;
-      if (hadValidReview) {
+      hadValidTier2 = isTier2StampValid(projectRoot, existingStamp, { run }).valid;
+      if (hadValidReview || hadValidTier2) {
         preDirty = new Set(getDirtyFiles(projectRoot, run));
       }
     }
@@ -551,7 +554,7 @@ export function bumpProjectVersion({
       }
     }
 
-    if (hadValidReview && stampPath) {
+    if ((hadValidReview || hadValidTier2) && stampPath) {
       const afterDirty = getDirtyFiles(projectRoot, run);
       const newlyDirtyFromHooks = afterDirty.filter((f) => !preDirty.has(f));
       const declaredOutputs = (hooksConfig?.hooks?.['after:version'] ?? []).flatMap((h) => h.outputs ?? []);
@@ -563,12 +566,27 @@ export function bumpProjectVersion({
         ),
       ];
       const latestStamp = readStamp(stampPath);
-      if (latestStamp?.review?.head) {
-        latestStamp.review.versionBump = {
-          baseHead: latestStamp.review.head,
-          allowedFiles,
-          bumpedAt: now().toISOString(),
+      const bumpedAt = now().toISOString();
+      let updated = false;
+      const attachVersionBump = (entry) => {
+        const existingAllowed =
+          entry.versionBump?.baseHead === entry.head
+            ? (entry.versionBump.allowedFiles ?? []).map(normalizePosixPath)
+            : [];
+        entry.versionBump = {
+          baseHead: entry.head,
+          allowedFiles: [...new Set([...existingAllowed, ...allowedFiles])],
+          bumpedAt,
         };
+        updated = true;
+      };
+      if (hadValidReview && latestStamp?.review?.head) {
+        attachVersionBump(latestStamp.review);
+      }
+      if (hadValidTier2 && latestStamp?.tier2?.head) {
+        attachVersionBump(latestStamp.tier2);
+      }
+      if (updated) {
         writeStamp(stampPath, latestStamp);
       }
     }

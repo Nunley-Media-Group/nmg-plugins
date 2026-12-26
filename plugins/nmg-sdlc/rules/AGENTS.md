@@ -1,7 +1,7 @@
 # NMG SDLC Rules
 
 - **GitHub issues are the spec**: Define behavior with observable Given/When/Then acceptance criteria in GitHub issues and official `blocked-by` edges via REST API. Never commit a `specs/` directory.
-- **Anti-slop delivery bar & proof sequence**: Use `sdlc-deliver` (`Tier 1 + Diff Hygiene → Fresh-Context Review (HEAD stamp) → Tier 2 Live Proof → Label-Driven Version Bump → Pre-Push/PR → Auto-Merge`). Enforce multi-layer BDD/unit tests, stale-test cleanup sweeps, SOLID/architecture modularity, resilience (wall-clock timeouts, cancellation, disposal guards), cold-start/upgrade safety, rollout compatibility, and inspected screenshots/videos/logs.
+- **Anti-slop delivery bar & proof sequence**: Use `sdlc-deliver` (`Tier 1 + Diff Hygiene → Fresh-Context Review (HEAD stamp) → Tier 2 Live Proof (HEAD stamp) → Label-Driven Version Bump → Pre-Push/PR → Auto-Merge`). Enforce multi-layer BDD/unit tests, stale-test cleanup sweeps, SOLID/architecture modularity, resilience (wall-clock timeouts, cancellation, disposal guards), cold-start/upgrade safety, rollout compatibility, and inspected screenshots/videos/logs.
 - **Deterministic hooks & guards**: Built-in diff hygiene (`verify:tier1`, `before:pr`, `pre-push`) plus repo-level `before`/`after` hooks in `.agents/sdlc-hooks.json` run via `scripts/run-hooks.mjs` (automatically chained inside `bump-version.mjs`), `.githooks/pre-push`, and plugin `PreToolUse` guards (`scripts/pretool-guard.mjs`). Never pass `--no-verify` or set `NMG_SDLC_BYPASS=1`.
 - **Instruction hygiene & `/learn` routing**:
   - Recurring defect classes & review checks → repo `REVIEW.md` (≤ 30 rules / ≤ 120 lines).

@@ -9,6 +9,7 @@ import {
   isDocsAndAssetsOnlyDiff,
   isEventStampFresh,
   isReviewStampValid,
+  isTier2StampValid,
   loadHooksConfig,
   matchesAnyPath,
   readStamp,
@@ -549,6 +550,14 @@ export function evaluatePreToolUse(payload, { run = defaultRun } = {}) {
       return {
         decision: 'deny',
         reason: `Cannot merge PR: HEAD-bound fresh-context review stamp is missing or stale (${reviewValidity.reason}). Run fresh-context review and record PASS via run-hooks.mjs --record-review --verdict PASS.`,
+      };
+    }
+
+    const tier2Validity = isTier2StampValid(repoRoot, stamp, { run });
+    if (!tier2Validity.valid) {
+      return {
+        decision: 'deny',
+        reason: `Cannot merge PR: HEAD-bound Tier 2 verification stamp is missing or stale (${tier2Validity.reason}). Prove live Tier 2 behavior and record it via run-hooks.mjs --record-tier2 --verdict PASS --evidence "<proof>" (or --verdict NOT_APPLICABLE --evidence "<reason>").`,
       };
     }
   }
