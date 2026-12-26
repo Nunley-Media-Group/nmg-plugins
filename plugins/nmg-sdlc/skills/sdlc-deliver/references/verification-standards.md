@@ -2,7 +2,7 @@
 
 Verification must be **diff-scoped**, **multi-layer**, **hook-enforced**, and **grounded in live execution**.
 
-## Pipeline Order (`Tier 1 → Fresh-Context Review (HEAD Stamp) → Tier 2 → Bump & PR`)
+## Pipeline Order (`Tier 1 → Fresh-Context Review (HEAD Stamp) → Tier 2 (--record-tier2 HEAD Stamp) → Bump & PR`)
 
 1. **Tier 1 + Diff Hygiene (`verify:tier1`)**: Always run fast static analysis, unit/BDD tests,
    built-in stack-agnostic diff hygiene, and repo `.agents/sdlc-hooks.json` hooks first.
@@ -11,9 +11,12 @@ Verification must be **diff-scoped**, **multi-layer**, **hook-enforced**, and **
    are caught before spending simulator/stack time. Record the `HEAD`-bound stamp via
    `run-hooks.mjs --project . --record-review --verdict PASS`.
    - If Tier 2 passes with zero code edits, the `HEAD` review stamp stays valid.
-   - Any post-review code edit invalidates the review stamp and requires a delta re-review and
-     re-verification.
-3. **Tier 2 (`verify:tier2`)**: Run mandatory live runtime/boundary checks after review passes.
+   - Any post-review or post-Tier-2 code edit invalidates both the `review` and `tier2` stamps
+     and requires delta re-review, re-verification, and fresh `--record-review` / `--record-tier2`
+     stamps.
+3. **Tier 2 (`verify:tier2` → `--record-tier2 --verdict <PASS|NOT_APPLICABLE> --evidence "<proof>"`)**:
+   Run mandatory live runtime/boundary checks after review passes and record the `HEAD`-bound
+   `tier2` stamp before merging.
 
 ## Tier 1 — Always Run (Fast Diff-Scoped)
 
@@ -33,6 +36,19 @@ UI/navigation flows, deployment manifests, or external integrations:
   running backend stack, booted simulator/emulator, or browser** (per `AGENTS.md` / `steering/test-selection.md`).
 - Exercise cold-start empty-cache paths, upgrade state preservation, and outbound timeout/disposal
   behavior when those layers are touched.
+- **Positive-path live proof & split-PR activation**: Fail-soft/hidden UI states or HTTP `200`
+  empty responses never satisfy a positive AC. If a feature is split across PRs (UI dark-launch +
+  data/backend activation), the activation PR cannot mark UI/app Tier 2 `N/A` — it must prove the
+  live visible end-to-end flow.
+- **Producer-to-consumer contract proof**: Integration tests crossing producer → consumer
+  boundaries must feed real producer output into the consumer rather than hand-crafting synthetic
+  payloads that can diverge in encoding, units, or precision.
+- **`HEAD`-bound Tier 2 stamp (`--record-tier2`)**: After live checks pass (or when no runtime
+  boundary applies), persist concrete evidence via
+  `node "<plugin-root>/scripts/run-hooks.mjs" --project . --record-tier2 --verdict PASS --evidence "<concrete proof>"`
+  (or `--verdict NOT_APPLICABLE --evidence "<reason>"`). Empty `--evidence` fails closed;
+  `bump-version.mjs` preserves valid `HEAD` stamps across version-bump-only diffs, and
+  `pretool-guard.mjs` blocks `gh pr merge` on missing or stale `tier2` stamps for non-docs diffs.
 - Do **not** run the full multi-hour suite on routine feature work unless `AGENTS.md` requires it.
 
 ### Fail-Closed Rule for Platform-Mismatched Hooks & Cloud / Headless Hosts
