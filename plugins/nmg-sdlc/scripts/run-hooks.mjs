@@ -9,9 +9,12 @@ import {
   CODE_OR_VERSION_GATED_EVENTS,
   HookConfigError,
   VALID_HOOK_EVENTS,
+  computePrDiffFingerprint,
   defaultHasBinary,
   getChangedFiles,
+  getDisallowedDirtyFiles,
   getHeadSha,
+  getMatchedTier2RequiredPaths,
   getStampPath,
   isDocsAndAssetsOnlyDiff,
   isEventStampFresh,
@@ -20,8 +23,10 @@ import {
   loadHooksConfig,
   matchesAnyPath,
   normalizePlatform,
+  normalizePosixPath,
   readStamp,
   resolveBaseRef,
+  verifyTier2HookStamp,
   writeStamp,
 } from './lib/hooks-core.mjs';
 
@@ -321,10 +326,29 @@ export function runHooks({
   };
 }
 
+function collectActiveVersionBumpForHead(stamp, head) {
+  if (!head) return null;
+  const matching = [stamp?.review?.versionBump, stamp?.tier2?.versionBump].filter(
+    (vb) => vb && (vb.baseHead === head || vb.bumpedFromHead === head),
+  );
+  if (matching.length === 0) return null;
+  const allowedFiles = [
+    ...new Set(
+      matching.flatMap((vb) => (vb.allowedFiles ?? []).map(normalizePosixPath)).filter(Boolean),
+    ),
+  ];
+  return {
+    baseHead: head,
+    allowedFiles,
+    bumpedAt: matching[matching.length - 1].bumpedAt,
+  };
+}
+
 export function recordReviewStamp({
   projectRoot,
   verdict,
   notes = '',
+  baseRef = null,
   run = defaultRun,
   now = () => new Date(),
 } = {}) {
@@ -339,12 +363,32 @@ export function recordReviewStamp({
     throw new HookConfigError('git_repo_required', `Cannot record review stamp outside a git repository with HEAD (${resolvedRoot}).`);
   }
 
+  const hooksConfig = loadHooksConfig(resolvedRoot);
   const stamp = readStamp(stampPath);
+  const disallowedDirty = getDisallowedDirtyFiles(resolvedRoot, stamp, { run, head });
+  if (disallowedDirty.length > 0) {
+    throw new HookConfigError(
+      'working_tree_dirty',
+      `Cannot record review stamp with uncommitted or untracked files: ${disallowedDirty.join(', ')}. Commit, stash, or remove them first.`,
+      { files: disallowedDirty },
+    );
+  }
+
+  const preservedVersionBump = collectActiveVersionBumpForHead(stamp, head);
+  const fingerprint = computePrDiffFingerprint(resolvedRoot, {
+    run,
+    baseRef,
+    hooksConfig,
+    stampEntry: preservedVersionBump ? { versionBump: preservedVersionBump } : null,
+  });
+
   stamp.review = {
     verdict: normalizedVerdict,
     head,
     notes: String(notes ?? ''),
     recordedAt: now().toISOString(),
+    ...(fingerprint ?? {}),
+    ...(preservedVersionBump ? { versionBump: preservedVersionBump } : {}),
   };
   writeStamp(stampPath, stamp);
 
@@ -359,6 +403,7 @@ export function recordTier2Stamp({
   projectRoot,
   verdict,
   evidence = '',
+  baseRef = null,
   run = defaultRun,
   now = () => new Date(),
 } = {}) {
@@ -377,12 +422,61 @@ export function recordTier2Stamp({
     throw new HookConfigError('git_repo_required', `Cannot record Tier 2 stamp outside a git repository with HEAD (${resolvedRoot}).`);
   }
 
+  const hooksConfig = loadHooksConfig(resolvedRoot);
   const stamp = readStamp(stampPath);
+  const disallowedDirty = getDisallowedDirtyFiles(resolvedRoot, stamp, { run, head });
+  if (disallowedDirty.length > 0) {
+    throw new HookConfigError(
+      'working_tree_dirty',
+      `Cannot record Tier 2 stamp with uncommitted or untracked files: ${disallowedDirty.join(', ')}. Commit, stash, or remove them first.`,
+      { files: disallowedDirty },
+    );
+  }
+
+  const resolvedBase = resolveBaseRef(resolvedRoot, run, baseRef);
+  const changedFiles = getChangedFiles(resolvedRoot, run, resolvedBase);
+  const docsOnly = isDocsAndAssetsOnlyDiff(changedFiles);
+
+  if (normalizedVerdict === 'NOT_APPLICABLE') {
+    const matchedRequired = getMatchedTier2RequiredPaths(hooksConfig, changedFiles);
+    if (matchedRequired.length > 0) {
+      throw new HookConfigError(
+        'tier2_not_applicable_disallowed',
+        `Cannot record Tier 2 verdict NOT_APPLICABLE because changed files match tier2RequiredPaths: ${matchedRequired.join(', ')}. Run live Tier 2 verification and record --verdict PASS.`,
+        { matchedPaths: matchedRequired },
+      );
+    }
+  }
+
+  if (normalizedVerdict === 'PASS') {
+    const hookCheck = verifyTier2HookStamp(resolvedRoot, hooksConfig, stamp, changedFiles, docsOnly, { run });
+    if (!hookCheck.ok) {
+      throw new HookConfigError(
+        'tier2_hook_required',
+        hookCheck.message,
+        {
+          hookStatus: hookCheck.status,
+          ...(hookCheck.unrunnableHooks ? { unrunnableHooks: hookCheck.unrunnableHooks } : {}),
+        },
+      );
+    }
+  }
+
+  const preservedVersionBump = collectActiveVersionBumpForHead(stamp, head);
+  const fingerprint = computePrDiffFingerprint(resolvedRoot, {
+    run,
+    baseRef: resolvedBase,
+    hooksConfig,
+    stampEntry: preservedVersionBump ? { versionBump: preservedVersionBump } : null,
+  });
+
   stamp.tier2 = {
     verdict: normalizedVerdict,
     head,
     evidence: trimmedEvidence,
     recordedAt: now().toISOString(),
+    ...(fingerprint ?? {}),
+    ...(preservedVersionBump ? { versionBump: preservedVersionBump } : {}),
   };
   writeStamp(stampPath, stamp);
 
@@ -393,13 +487,19 @@ export function recordTier2Stamp({
   };
 }
 
-export function getHookStatus({ projectRoot, run = defaultRun } = {}) {
+export function getHookStatus({ projectRoot, baseRef = null, run = defaultRun } = {}) {
   const resolvedRoot = path.resolve(projectRoot);
   const head = getHeadSha(resolvedRoot, run);
   const stampPath = getStampPath(resolvedRoot, run);
   const stamp = readStamp(stampPath);
-  const reviewValidity = isReviewStampValid(resolvedRoot, stamp, { run });
-  const tier2Validity = isTier2StampValid(resolvedRoot, stamp, { run });
+  let hooksConfig = null;
+  try {
+    hooksConfig = loadHooksConfig(resolvedRoot);
+  } catch {
+    hooksConfig = null;
+  }
+  const reviewValidity = isReviewStampValid(resolvedRoot, stamp, { run, baseRef, hooksConfig });
+  const tier2Validity = isTier2StampValid(resolvedRoot, stamp, { run, baseRef, hooksConfig });
   const events = {};
   for (const [ev, entry] of Object.entries(stamp.events ?? {})) {
     events[ev] = {
@@ -425,9 +525,9 @@ function usage() {
   return (
     'Usage:\n' +
     '  run-hooks.mjs --project <dir> --hook <event> [--base <ref>]\n' +
-    '  run-hooks.mjs --project <dir> --record-review --verdict <PASS|CHANGES_REQUIRED> [--notes "<text>"]\n' +
-    '  run-hooks.mjs --project <dir> --record-tier2 --verdict <PASS|NOT_APPLICABLE> --evidence "<text>"\n' +
-    '  run-hooks.mjs --project <dir> --status\n'
+    '  run-hooks.mjs --project <dir> --record-review --verdict <PASS|CHANGES_REQUIRED> [--notes "<text>"] [--base <ref>]\n' +
+    '  run-hooks.mjs --project <dir> --record-tier2 --verdict <PASS|NOT_APPLICABLE> --evidence "<text>" [--base <ref>]\n' +
+    '  run-hooks.mjs --project <dir> --status [--base <ref>]\n'
   );
 }
 
@@ -485,7 +585,7 @@ export function runCli(
     }
 
     if (values.status) {
-      const result = getHookStatus({ projectRoot: values.project, run });
+      const result = getHookStatus({ projectRoot: values.project, baseRef: values.base ?? null, run });
       stdout.write(`${JSON.stringify(result, null, 2)}\n`);
       return 0;
     }
@@ -495,6 +595,7 @@ export function runCli(
         projectRoot: values.project,
         verdict: values.verdict,
         notes: values.notes,
+        baseRef: values.base ?? null,
         run,
         now,
       });
@@ -507,6 +608,7 @@ export function runCli(
         projectRoot: values.project,
         verdict: values.verdict,
         evidence: values.evidence,
+        baseRef: values.base ?? null,
         run,
         now,
       });
@@ -533,7 +635,8 @@ export function runCli(
     return result.exitCode;
   } catch (error) {
     const reasonCode = error instanceof HookConfigError ? error.reasonCode : 'hook_runner_error';
-    stdout.write(`${JSON.stringify({ ok: false, reasonCode, message: String(error.message ?? error) }, null, 2)}\n`);
+    const extra = error instanceof HookConfigError && error.details ? error.details : {};
+    stdout.write(`${JSON.stringify({ ok: false, reasonCode, message: String(error.message ?? error), ...extra }, null, 2)}\n`);
     return 2;
   }
 }

@@ -5,7 +5,9 @@ import path from 'node:path';
 import { defaultRun, isCliEntry } from './lib/github-rest.mjs';
 import {
   getChangedFiles,
+  getMatchedTier2RequiredPaths,
   getStampPath,
+  hasApplicableBlockingHooks,
   isDocsAndAssetsOnlyDiff,
   isEventStampFresh,
   isReviewStampValid,
@@ -14,6 +16,7 @@ import {
   matchesAnyPath,
   readStamp,
   resolveBaseRef,
+  verifyTier2HookStamp,
 } from './lib/hooks-core.mjs';
 import {
   splitShellSegments,
@@ -356,15 +359,6 @@ function hasExplicitPathHookMatch(hooksConfig, eventNames, changedFiles) {
   return false;
 }
 
-function hasApplicableBlockingHooks(hooksConfig, eventName, changedFiles, docsOnly) {
-  const entries = hooksConfig?.hooks?.[eventName] ?? [];
-  return entries.some((hook) => {
-    if (hook.type !== 'command' || hook.onFail === 'warn') return false;
-    if (hook.paths?.length > 0) return matchesAnyPath(changedFiles, hook.paths);
-    return !docsOnly;
-  });
-}
-
 function checkVersionBumped(repoRoot, run) {
   const versionPath = path.join(repoRoot, 'VERSION');
   if (!existsSync(versionPath)) return { ok: true };
@@ -526,6 +520,23 @@ export function evaluatePreToolUse(payload, { run = defaultRun } = {}) {
   }
 
   // pr_merge
+  const preCheckReviewValidity = !docsOnly ? isReviewStampValid(repoRoot, stamp, { run, baseRef, hooksConfig }) : null;
+  if (preCheckReviewValidity?.reason === 'post_review_working_tree_dirty') {
+    const filesList = (preCheckReviewValidity.files ?? []).join(', ') || 'unknown';
+    return {
+      decision: 'deny',
+      reason: `Cannot merge PR: working tree has uncommitted or untracked files since review (${preCheckReviewValidity.reason}): ${filesList}. Commit, stash, or remove them (and re-run Tier 1 + fresh-context review if they include code changes) rather than re-running --record-review on a dirty tree.`,
+    };
+  }
+  const preCheckTier2Validity = !docsOnly ? isTier2StampValid(repoRoot, stamp, { run, baseRef, hooksConfig }) : null;
+  if (preCheckTier2Validity?.reason === 'post_tier2_working_tree_dirty') {
+    const filesList = (preCheckTier2Validity.files ?? []).join(', ') || 'unknown';
+    return {
+      decision: 'deny',
+      reason: `Cannot merge PR: working tree has uncommitted or untracked files since Tier 2 verification (${preCheckTier2Validity.reason}): ${filesList}. Commit, stash, or remove them (and re-run Tier 1 + review + Tier 2 if they include code changes) rather than re-running --record-tier2 on a dirty tree.`,
+    };
+  }
+
   const mergeDenial = checkHookStamps({
     repoRoot,
     hooksConfig,
@@ -545,19 +556,42 @@ export function evaluatePreToolUse(payload, { run = defaultRun } = {}) {
       return { decision: 'deny', reason: versionCheck.reason };
     }
 
-    const reviewValidity = isReviewStampValid(repoRoot, stamp, { run });
+    const reviewValidity = preCheckReviewValidity;
     if (!reviewValidity.valid) {
+      const filesSuffix = reviewValidity.files?.length ? ` [files: ${reviewValidity.files.join(', ')}]` : '';
       return {
         decision: 'deny',
-        reason: `Cannot merge PR: HEAD-bound fresh-context review stamp is missing or stale (${reviewValidity.reason}). Run fresh-context review and record PASS via run-hooks.mjs --record-review --verdict PASS.`,
+        reason: `Cannot merge PR: HEAD-bound fresh-context review stamp is missing or stale (${reviewValidity.reason})${filesSuffix}. Run fresh-context review and record PASS via run-hooks.mjs --record-review --verdict PASS.`,
       };
     }
 
-    const tier2Validity = isTier2StampValid(repoRoot, stamp, { run });
+    const tier2Validity = preCheckTier2Validity;
     if (!tier2Validity.valid) {
+      const filesSuffix = tier2Validity.files?.length ? ` [files: ${tier2Validity.files.join(', ')}]` : '';
       return {
         decision: 'deny',
-        reason: `Cannot merge PR: HEAD-bound Tier 2 verification stamp is missing or stale (${tier2Validity.reason}). Prove live Tier 2 behavior and record it via run-hooks.mjs --record-tier2 --verdict PASS --evidence "<proof>" (or --verdict NOT_APPLICABLE --evidence "<reason>").`,
+        reason: `Cannot merge PR: HEAD-bound Tier 2 verification stamp is missing or stale (${tier2Validity.reason})${filesSuffix}. Prove live Tier 2 behavior and record it via run-hooks.mjs --record-tier2 --verdict PASS --evidence "<proof>" (or --verdict NOT_APPLICABLE --evidence "<reason>").`,
+      };
+    }
+
+    if (tier2Validity.verdict === 'NOT_APPLICABLE') {
+      const matchedRequired = getMatchedTier2RequiredPaths(hooksConfig, changedFiles);
+      if (matchedRequired.length > 0) {
+        return {
+          decision: 'deny',
+          reason: `Cannot merge PR: Tier 2 verdict NOT_APPLICABLE is disallowed because changed files match tier2RequiredPaths: ${matchedRequired.join(', ')}. Run live Tier 2 verification and record --verdict PASS via run-hooks.mjs --record-tier2 --verdict PASS --evidence "<proof>".`,
+        };
+      }
+    }
+
+    const tier2HookCheck = verifyTier2HookStamp(repoRoot, hooksConfig, stamp, changedFiles, docsOnly, {
+      run,
+      tier2Validity,
+    });
+    if (!tier2HookCheck.ok) {
+      return {
+        decision: 'deny',
+        reason: `Cannot merge PR: ${tier2HookCheck.message}`,
       };
     }
   }

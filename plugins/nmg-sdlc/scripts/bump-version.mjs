@@ -8,15 +8,19 @@ import { defaultRun, isCliEntry } from './lib/github-rest.mjs';
 import {
   defaultHasBinary,
   getDirtyFiles,
+  getHeadSha,
   getStampPath,
   isReviewStampValid,
   isTier2StampValid,
   loadHooksConfig,
   normalizePosixPath,
+  parseVersioningMirrors,
   readStamp,
   writeStamp,
 } from './lib/hooks-core.mjs';
 import { runHooks } from './run-hooks.mjs';
+
+export { parseVersioningMirrors };
 
 const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)$/;
 const MAJOR_NOTE_RE = /^\*\*Version bump\*\*:\s*major\s*$/im;
@@ -69,36 +73,6 @@ export function resolveBumpKind({ labels = [], title = '', issueBody = '', major
   const normalized = labels.map((label) => String(label ?? '').trim().toLowerCase()).filter(Boolean);
   if (normalized.includes('bug') && !normalized.includes('enhancement')) return 'patch';
   return 'minor';
-}
-
-function stripBackticks(value) {
-  return String(value ?? '').trim().replace(/^`+|`+$/g, '').trim();
-}
-
-/**
- * Parse `| File | Field |` rows under `## Versioning` in AGENTS.md.
- */
-export function parseVersioningMirrors(agentsMarkdown) {
-  const text = String(agentsMarkdown ?? '');
-  const headingMatch = /^##\s+Versioning\s*$/m.exec(text);
-  if (!headingMatch) return [];
-  const afterHeading = text.slice(headingMatch.index + headingMatch[0].length);
-  const nextSection = /\n##\s+/.exec(afterHeading);
-  const section = nextSection ? afterHeading.slice(0, nextSection.index) : afterHeading;
-
-  const mirrors = [];
-  for (const rawLine of section.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line.startsWith('|')) continue;
-    const cells = line.split('|').slice(1, -1).map((cell) => cell.trim());
-    if (cells.length < 2) continue;
-    const file = stripBackticks(cells[0]);
-    const field = stripBackticks(cells[1]);
-    if (!file || /^[-:]+$/.test(file) || file.toLowerCase() === 'file') continue;
-    if (file === 'VERSION') continue;
-    mirrors.push({ file, field });
-  }
-  return mirrors;
 }
 
 function resolveSafePath(projectRoot, relativePath) {
@@ -410,6 +384,7 @@ export function bumpProjectVersion({
   dryRun = false,
   allowNoMirrors = false,
   skipHooks = false,
+  baseRef = null,
   run = defaultRun,
   env = process.env,
   platform = process.platform,
@@ -471,18 +446,24 @@ export function bumpProjectVersion({
   let preDirty = new Set();
 
   if (!dryRun) {
+    try {
+      hooksConfig = loadHooksConfig(projectRoot);
+    } catch (error) {
+      if (!skipHooks) throw error;
+      hooksConfig = null;
+    }
+
     stampPath = getStampPath(projectRoot, run);
     if (stampPath) {
       const existingStamp = readStamp(stampPath);
-      hadValidReview = isReviewStampValid(projectRoot, existingStamp, { run }).valid;
-      hadValidTier2 = isTier2StampValid(projectRoot, existingStamp, { run }).valid;
+      hadValidReview = isReviewStampValid(projectRoot, existingStamp, { run, baseRef, hooksConfig }).valid;
+      hadValidTier2 = isTier2StampValid(projectRoot, existingStamp, { run, baseRef, hooksConfig }).valid;
       if (hadValidReview || hadValidTier2) {
         preDirty = new Set(getDirtyFiles(projectRoot, run));
       }
     }
 
     if (!skipHooks) {
-      hooksConfig = loadHooksConfig(projectRoot);
       if (hooksConfig?.hooks?.['before:version']?.length) {
         beforeVersionHook = runHooks({
           projectRoot,
@@ -566,6 +547,7 @@ export function bumpProjectVersion({
         ),
       ];
       const latestStamp = readStamp(stampPath);
+      const currentHead = getHeadSha(projectRoot, run);
       const bumpedAt = now().toISOString();
       let updated = false;
       const attachVersionBump = (entry) => {
@@ -575,6 +557,7 @@ export function bumpProjectVersion({
             : [];
         entry.versionBump = {
           baseHead: entry.head,
+          ...(currentHead && currentHead !== entry.head ? { bumpedFromHead: currentHead } : {}),
           allowedFiles: [...new Set([...existingAllowed, ...allowedFiles])],
           bumpedAt,
         };

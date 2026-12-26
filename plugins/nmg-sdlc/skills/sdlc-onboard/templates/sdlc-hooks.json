@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "builtins": true,
+  "tier2RequiredPaths": [],
   "hooks": {
     "before:verify:tier1": [
       {
