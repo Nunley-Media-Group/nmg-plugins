@@ -1,6 +1,31 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import {
+  computeNormalizedDiffHash,
+  computePrDiffFingerprint,
+  getVersionManagedFiles,
+  normalizePosixPath,
+  parseVersioningMirrors,
+  resolveBaseRef,
+  resolveBaseSha,
+} from './diff-fingerprint.mjs';
 import { defaultRun } from './github-rest.mjs';
+
+export {
+  computeNormalizedDiffHash,
+  computePrDiffFingerprint,
+  getVersionManagedFiles,
+  normalizePosixPath,
+  parseVersioningMirrors,
+  resolveBaseRef,
+  resolveBaseSha,
+};
+
+export const TIER2_HOOK_BUCKET_EVENTS = [
+  'before:verify:tier2',
+  'verify:tier2',
+  'after:verify:tier2',
+];
 
 export const HOOK_STAGES = [
   'draft',
@@ -104,18 +129,12 @@ const NON_DOC_CONFIG_OR_CODE_EXTENSIONS = new Set([
 ]);
 
 export class HookConfigError extends Error {
-  constructor(reasonCode, message) {
+  constructor(reasonCode, message, details = null) {
     super(message);
     this.name = 'HookConfigError';
     this.reasonCode = reasonCode;
+    this.details = details;
   }
-}
-
-export function normalizePosixPath(filePath) {
-  return String(filePath ?? '')
-    .replace(/\\/g, '/')
-    .replace(/^\.\//, '')
-    .replace(/\/+/g, '/');
 }
 
 export function normalizePlatform(platformValue = process.platform) {
@@ -321,9 +340,24 @@ export function loadHooksConfig(projectRoot) {
     }
   }
 
+  let tier2RequiredPaths = [];
+  if (parsed.tier2RequiredPaths !== undefined) {
+    if (
+      !Array.isArray(parsed.tier2RequiredPaths) ||
+      parsed.tier2RequiredPaths.some((v) => typeof v !== 'string' || !v.trim())
+    ) {
+      throw new HookConfigError(
+        'invalid_hooks_config',
+        '.agents/sdlc-hooks.json tier2RequiredPaths must be an array of non-empty strings.',
+      );
+    }
+    tier2RequiredPaths = parsed.tier2RequiredPaths.map((v) => v.trim());
+  }
+
   return {
     schemaVersion: parsed.schemaVersion ?? 1,
     builtins,
+    tier2RequiredPaths,
     hooks: normalizedHooks,
   };
 }
@@ -365,15 +399,6 @@ export function getHeadSha(projectRoot, run = defaultRun) {
   if (res?.status !== 0) return null;
   const sha = String(res.stdout ?? '').trim();
   return sha || null;
-}
-
-export function resolveBaseRef(projectRoot, run = defaultRun, preferredBase = null) {
-  const candidates = [preferredBase, 'origin/main', 'origin/master', 'main', 'master', 'HEAD~1'].filter(Boolean);
-  for (const ref of candidates) {
-    const check = run('git', ['rev-parse', '--verify', '--quiet', ref], { cwd: projectRoot });
-    if (check?.status === 0) return ref;
-  }
-  return null;
 }
 
 function splitLines(text) {
@@ -446,7 +471,143 @@ export function defaultHasBinary(name, { run = defaultRun, platform = process.pl
 
 const VALID_TIER2_VERDICTS = new Set(['PASS', 'NOT_APPLICABLE']);
 
-function validateHeadBoundStamp(projectRoot, entry, { run = defaultRun, kind, headKey }) {
+export function getActiveVersionBumpAllowedFiles(stamp, head) {
+  const allowed = new Set();
+  if (!head) return allowed;
+  for (const vb of [stamp?.review?.versionBump, stamp?.tier2?.versionBump]) {
+    if (!vb) continue;
+    if (vb.baseHead === head || vb.bumpedFromHead === head) {
+      for (const file of vb.allowedFiles ?? []) {
+        const norm = normalizePosixPath(file);
+        if (norm) allowed.add(norm);
+      }
+    }
+  }
+  return allowed;
+}
+
+export function getDisallowedDirtyFiles(projectRoot, stamp, { run = defaultRun, head = null } = {}) {
+  const currentHead = head ?? getHeadSha(projectRoot, run);
+  const dirtyFiles = getDirtyFiles(projectRoot, run);
+  const allowed = getActiveVersionBumpAllowedFiles(stamp, currentHead);
+  return dirtyFiles.filter((f) => !allowed.has(f)).sort();
+}
+
+export function hasApplicableBlockingHooks(hooksConfig, eventNames, changedFiles, docsOnly) {
+  const events = Array.isArray(eventNames) ? eventNames : [eventNames];
+  for (const eventName of events) {
+    const entries = hooksConfig?.hooks?.[eventName] ?? [];
+    const matched = entries.some((hook) => {
+      if (hook.type !== 'command' || hook.onFail === 'warn') return false;
+      if (hook.paths?.length > 0) return matchesAnyPath(changedFiles, hook.paths);
+      return !docsOnly;
+    });
+    if (matched) return true;
+  }
+  return false;
+}
+
+export function hasApplicableBlockingTier2Hooks(hooksConfig, changedFiles, docsOnly) {
+  return hasApplicableBlockingHooks(hooksConfig, TIER2_HOOK_BUCKET_EVENTS, changedFiles, docsOnly);
+}
+
+export function verifyTier2HookStamp(
+  projectRoot,
+  hooksConfig,
+  stamp,
+  changedFiles,
+  docsOnly,
+  { run = defaultRun, tier2Validity = null } = {},
+) {
+  if (!hasApplicableBlockingTier2Hooks(hooksConfig, changedFiles, docsOnly)) {
+    return { ok: true, required: false };
+  }
+
+  const entry = stamp?.events?.['verify:tier2'];
+  if (!entry) {
+    return {
+      ok: false,
+      required: true,
+      reasonCode: 'tier2_hook_required',
+      status: 'missing',
+      message:
+        'Applicable blocking verify:tier2 hooks exist, but no verify:tier2 hook stamp is recorded. Run run-hooks.mjs --project . --hook verify:tier2 first.',
+    };
+  }
+
+  const fresh = isEventStampFresh(projectRoot, entry, { stamp, run });
+  const validAcrossCleanRebase = Boolean(
+    entry.status === 'passed' &&
+      tier2Validity?.valid &&
+      tier2Validity.reason === 'clean_rebase_since_tier2' &&
+      stamp?.tier2?.head &&
+      entry.head === stamp.tier2.head,
+  );
+
+  if (!fresh && !validAcrossCleanRebase) {
+    return {
+      ok: false,
+      required: true,
+      reasonCode: 'tier2_hook_required',
+      status: 'stale',
+      message:
+        'Applicable blocking verify:tier2 hook stamp is stale for current HEAD. Run run-hooks.mjs --project . --hook verify:tier2 first.',
+    };
+  }
+
+  if (entry.status === 'failed') {
+    return {
+      ok: false,
+      required: true,
+      reasonCode: 'tier2_hook_required',
+      status: 'failed',
+      message:
+        'Applicable blocking verify:tier2 hook failed at HEAD. Fix failures and re-run run-hooks.mjs --project . --hook verify:tier2.',
+    };
+  }
+
+  if (entry.status === 'unrunnable') {
+    const ids = (entry.unrunnableHooks ?? []).join(', ') || 'verify:tier2';
+    return {
+      ok: false,
+      required: true,
+      reasonCode: 'tier2_hook_required',
+      status: 'unrunnable',
+      unrunnableHooks: entry.unrunnableHooks ?? [],
+      message: `Applicable blocking verify:tier2 hooks (${ids}) are unrunnable on this host. Run run-hooks.mjs --project . --hook verify:tier2 on a supported OS before merging.`,
+    };
+  }
+
+  if (entry.status !== 'passed') {
+    return {
+      ok: false,
+      required: true,
+      reasonCode: 'tier2_hook_required',
+      status: String(entry.status || 'unknown'),
+      message: `Applicable blocking verify:tier2 hook stamp has non-passing status "${entry.status || 'unknown'}". Run run-hooks.mjs --project . --hook verify:tier2 first.`,
+    };
+  }
+
+  return { ok: true, required: true, status: 'passed' };
+}
+
+export function getMatchedTier2RequiredPaths(hooksConfig, changedFiles = []) {
+  const patterns = hooksConfig?.tier2RequiredPaths;
+  if (!Array.isArray(patterns) || patterns.length === 0) return [];
+  return [
+    ...new Set(
+      changedFiles
+        .map(normalizePosixPath)
+        .filter((f) => f && fileMatchesPatterns(f, patterns)),
+    ),
+  ].sort();
+}
+
+function validateHeadBoundStamp(
+  projectRoot,
+  entry,
+  { run = defaultRun, kind, headKey, baseRef = null, hooksConfig = null },
+) {
   const currentHead = getHeadSha(projectRoot, run);
   if (!currentHead) {
     return { valid: false, reason: 'missing_git_head' };
@@ -466,50 +627,138 @@ function validateHeadBoundStamp(projectRoot, entry, { run = defaultRun, kind, he
     return { valid: true, reason: 'head_matches', currentHead, [headKey]: entry.head };
   }
 
-  if (entry.versionBump?.baseHead !== entry.head) {
-    return { valid: false, reason: `${kind}_head_mismatch`, currentHead, [headKey]: entry.head };
-  }
-
-  const diffRes = run('git', ['diff', '--name-only', entry.head, currentHead], { cwd: projectRoot });
-  if (diffRes?.status !== 0) {
-    return { valid: false, reason: `${kind}_diff_failed`, currentHead, [headKey]: entry.head };
-  }
-
-  const committedSince = splitLines(diffRes.stdout).map(normalizePosixPath);
-  const disallowedCommitted = committedSince.filter((f) => !allowedFiles.has(f));
   const disallowedDirty = dirtyFiles.filter((f) => !allowedFiles.has(f));
-  if (committedSince.length === 0 || disallowedCommitted.length > 0 || disallowedDirty.length > 0) {
-    return {
-      valid: false,
-      reason: `post_${kind}_code_changed`,
-      files: [...new Set([...disallowedCommitted, ...disallowedDirty])],
-    };
+  let legacyFailure = { valid: false, reason: `${kind}_head_mismatch`, currentHead, [headKey]: entry.head };
+
+  if (entry.versionBump?.baseHead === entry.head) {
+    const diffRes = run('git', ['diff', '--name-only', entry.head, currentHead], { cwd: projectRoot });
+    if (diffRes?.status !== 0) {
+      legacyFailure = { valid: false, reason: `${kind}_diff_failed`, currentHead, [headKey]: entry.head };
+    } else {
+      const committedSince = splitLines(diffRes.stdout).map(normalizePosixPath);
+      const disallowedCommitted = committedSince.filter((f) => !allowedFiles.has(f));
+      if (committedSince.length > 0 && disallowedCommitted.length === 0 && disallowedDirty.length === 0) {
+        return { valid: true, reason: `version_bump_only_since_${kind}`, currentHead, [headKey]: entry.head };
+      }
+      legacyFailure = {
+        valid: false,
+        reason: `post_${kind}_code_changed`,
+        files: [...new Set([...disallowedCommitted, ...disallowedDirty])],
+      };
+    }
   }
 
-  return { valid: true, reason: `version_bump_only_since_${kind}`, currentHead, [headKey]: entry.head };
+  // Clean-rebase verification (only when rebase fingerprint metadata was captured)
+  if (
+    entry.baseSha &&
+    entry.diffPatchId &&
+    Array.isArray(entry.nonVersionFiles) &&
+    entry.nonVersionFiles.length > 0
+  ) {
+    if (disallowedDirty.length > 0) {
+      return { valid: false, reason: `post_${kind}_working_tree_dirty`, files: disallowedDirty };
+    }
+
+    const effectiveBaseRef = baseRef ?? entry.baseRef ?? null;
+    const currentFp = computePrDiffFingerprint(projectRoot, {
+      run,
+      baseRef: effectiveBaseRef,
+      hooksConfig,
+      stampEntry: entry,
+    });
+
+    if (currentFp && currentFp.baseSha && currentFp.baseSha !== entry.baseSha) {
+      const ancestorRes = run('git', ['merge-base', '--is-ancestor', entry.baseSha, currentFp.baseSha], {
+        cwd: projectRoot,
+      });
+      if (ancestorRes?.status !== 0) {
+        return { valid: false, reason: `${kind}_head_mismatch`, currentHead, [headKey]: entry.head };
+      }
+
+      const upstreamRes = run('git', ['diff', '--name-only', entry.baseSha, currentFp.baseSha], {
+        cwd: projectRoot,
+      });
+      if (upstreamRes?.status !== 0) {
+        return { valid: false, reason: `${kind}_diff_failed`, currentHead, [headKey]: entry.head };
+      }
+
+      const versionExcluded = getVersionManagedFiles(projectRoot, { hooksConfig, stampEntry: entry });
+      const entryNonVersion = [...new Set(entry.nonVersionFiles.map(normalizePosixPath))].sort();
+      const entryFileSet = new Set(entryNonVersion);
+
+      const upstreamNonVersion = splitLines(upstreamRes.stdout)
+        .map(normalizePosixPath)
+        .filter((f) => f && !versionExcluded.has(f));
+      const overlapping = [...new Set(upstreamNonVersion.filter((f) => entryFileSet.has(f)))].sort();
+      if (overlapping.length > 0) {
+        return {
+          valid: false,
+          reason: `${kind}_rebase_overlap`,
+          files: overlapping,
+          currentHead,
+          [headKey]: entry.head,
+        };
+      }
+
+      const currentNonVersion = [...new Set(currentFp.nonVersionFiles.map(normalizePosixPath))].sort();
+      const filesMatch =
+        entryNonVersion.length === currentNonVersion.length &&
+        entryNonVersion.every((f, idx) => f === currentNonVersion[idx]);
+
+      if (!filesMatch || currentFp.diffPatchId !== entry.diffPatchId) {
+        const currentFileSet = new Set(currentNonVersion);
+        const symDiff = [
+          ...entryNonVersion.filter((f) => !currentFileSet.has(f)),
+          ...currentNonVersion.filter((f) => !entryFileSet.has(f)),
+        ].sort();
+        return {
+          valid: false,
+          reason: `post_${kind}_code_changed`,
+          files: symDiff.length > 0 ? symDiff : currentNonVersion,
+          currentHead,
+          [headKey]: entry.head,
+        };
+      }
+
+      return {
+        valid: true,
+        reason: `clean_rebase_since_${kind}`,
+        currentHead,
+        [headKey]: entry.head,
+        baseSha: currentFp.baseSha,
+      };
+    }
+  }
+
+  return legacyFailure;
 }
 
-export function isReviewStampValid(projectRoot, stamp, { run = defaultRun } = {}) {
+export function isReviewStampValid(projectRoot, stamp, { run = defaultRun, baseRef = null, hooksConfig = null } = {}) {
   const review = stamp?.review;
-  if (!review || review.verdict !== 'PASS' || !review.head) {
-    return { valid: false, reason: review ? `review_verdict_${String(review.verdict ?? 'missing').toLowerCase()}` : 'missing_review_stamp' };
+  if (!review || !review.head) {
+    return { valid: false, reason: 'missing_review_stamp' };
   }
-  return validateHeadBoundStamp(projectRoot, review, { run, kind: 'review', headKey: 'reviewHead' });
+  if (review.verdict !== 'PASS') {
+    const verdictLabel = String(review.verdict ?? '').trim().toLowerCase() || 'missing';
+    return { valid: false, reason: `review_verdict_${verdictLabel}` };
+  }
+  return validateHeadBoundStamp(projectRoot, review, { run, kind: 'review', headKey: 'reviewHead', baseRef, hooksConfig });
 }
 
-export function isTier2StampValid(projectRoot, stamp, { run = defaultRun } = {}) {
+export function isTier2StampValid(projectRoot, stamp, { run = defaultRun, baseRef = null, hooksConfig = null } = {}) {
   const tier2 = stamp?.tier2;
   if (!tier2 || !tier2.head) {
     return { valid: false, reason: 'missing_tier2_stamp' };
   }
   if (!VALID_TIER2_VERDICTS.has(tier2.verdict)) {
-    return { valid: false, reason: `tier2_verdict_${String(tier2.verdict ?? 'missing').toLowerCase()}` };
+    const verdictLabel = String(tier2.verdict ?? '').trim().toLowerCase() || 'missing';
+    return { valid: false, reason: `tier2_verdict_${verdictLabel}` };
   }
   const evidence = typeof tier2.evidence === 'string' ? tier2.evidence.trim() : '';
   if (!evidence) {
     return { valid: false, reason: 'missing_tier2_evidence' };
   }
-  const result = validateHeadBoundStamp(projectRoot, tier2, { run, kind: 'tier2', headKey: 'tier2Head' });
+  const result = validateHeadBoundStamp(projectRoot, tier2, { run, kind: 'tier2', headKey: 'tier2Head', baseRef, hooksConfig });
   return result.valid ? { ...result, verdict: tier2.verdict } : result;
 }
 
@@ -519,18 +768,16 @@ export function isEventStampFresh(projectRoot, eventStamp, { stamp = null, run =
   if (!currentHead) return false;
 
   const dirtyFiles = getDirtyFiles(projectRoot, run);
-  const versionBump = [stamp?.review?.versionBump, stamp?.tier2?.versionBump].find(
-    (vb) => vb?.baseHead === eventStamp.head,
+  const matchingVersionBumps = [stamp?.review?.versionBump, stamp?.tier2?.versionBump].filter(
+    (vb) => vb && (vb.baseHead === eventStamp.head || vb.bumpedFromHead === eventStamp.head),
   );
-  const allowedVersionFiles = versionBump
-    ? new Set((versionBump.allowedFiles ?? []).map(normalizePosixPath))
-    : new Set();
+  const allowedVersionFiles = getActiveVersionBumpAllowedFiles(stamp, eventStamp.head);
 
   if (eventStamp.head === currentHead) {
     return dirtyFiles.every((f) => allowedVersionFiles.has(f));
   }
 
-  if (!versionBump) {
+  if (matchingVersionBumps.length === 0) {
     return false;
   }
 

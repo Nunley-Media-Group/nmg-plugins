@@ -12,7 +12,7 @@ Read `CLAUDE.md`, `steering/manifest.json`, `steering/snippets/*`, `steering/ret
 - Write:
   - `AGENTS.md` (≤ 150 lines; include concise `.agents/sdlc-hooks.json` + `.githooks/pre-push` usage context and create scoped `<area>/AGENTS.md` for large sub-packages).
   - `REVIEW.md` (≤ 120 lines / ≤ 30 rules).
-  - `.agents/sdlc-hooks.json` (scaffold from `templates/sdlc-hooks.json`, auto-detecting existing linters/analyzers/tests and any `after:version` artifact generators) + `.githooks/pre-push` (`chmod +x` from `templates/githooks-pre-push`, configured via `git config core.hooksPath .githooks`). Verify every `requires` binary on the current OS.
+  - `.agents/sdlc-hooks.json` (scaffold from `templates/sdlc-hooks.json`, auto-detecting existing linters/analyzers/tests, optional blocking `verify:tier2` hooks, `tier2RequiredPaths` globs for runtime/UI paths, and any `after:version` artifact generators) + `.githooks/pre-push` (`chmod +x` from `templates/githooks-pre-push`, configured via `git config core.hooksPath .githooks`). Verify every `requires` binary on the current OS.
   - `steering/test-selection.md` (only if the repo has selective E2E/device routing rules).
 
 ## 2. Backfill Open Issues & Fold Queued Changelog Fragments

@@ -37,7 +37,8 @@ Inspect the repository root first:
    - `.agents/sdlc-hooks.json` ([hooks template](templates/sdlc-hooks.json)) — auto-detect existing
      linters, static analyzers, and test/complexity scripts (e.g., `package.json` scripts, `ruff`,
      `dart analyze`, `golangci-lint`) and populate starter `before:verify:tier1` / `pre-push` hooks
-     (adding `platforms` and `requires` where OS-specific).
+     (adding `platforms` and `requires` where OS-specific), optional blocking `verify:tier2` hooks,
+     and `tier2RequiredPaths` globs for user-facing/runtime paths where `NOT_APPLICABLE` must be blocked.
    - `.githooks/pre-push` ([pre-push template](templates/githooks-pre-push)) — copy executable hook
      (`chmod +x .githooks/pre-push`) and activate `git config core.hooksPath .githooks` (inherited
      automatically by git worktrees).

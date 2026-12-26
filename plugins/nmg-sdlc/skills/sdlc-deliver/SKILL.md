@@ -89,9 +89,13 @@ architectural, resilience, and rollout defects are fixed before running simulato
 3. Fix any valid findings, re-run Tier 1, and re-run delta review until `Verdict: PASS`.
 4. Commit clean reviewed code (if dirty) and record the `HEAD`-bound review stamp:
    `node "<plugin-root>/scripts/run-hooks.mjs" --project . --record-review --verdict PASS`
+   (`--record-review` fails closed with `working_tree_dirty` if disallowed uncommitted or untracked files exist.)
 5. Run `after:review` hooks if configured.
 6. **Stamp invalidation rule**: Any post-review code edit invalidates the `HEAD` review stamp and
-   requires a delta re-review and re-verification.
+   requires a delta re-review and re-verification. Clean non-overlapping rebases/merges onto a
+   descendant `origin/main` (identical non-version PR diff fingerprint and zero non-version
+   file overlap) preserve valid `review` and `tier2` stamps; `before:pr` and CI must still run
+   on the rebased `HEAD`.
 
 ## 5. Tier 2 Live Verification (`before:verify:tier2` / `after:verify:tier2`)
 
@@ -116,9 +120,16 @@ architectural, resilience, and rollout defects are fixed before running simulato
    parity, and record explicit visual-parity evidence in the PR `AC → Verification Evidence` table.
 4. **Tier 3 (only if requested or pre-release)**: Full multi-platform / full E2E suite.
 5. **Record the `HEAD`-bound Tier 2 stamp**:
-   `node "<plugin-root>/scripts/run-hooks.mjs" --project . --record-tier2 --verdict PASS --evidence "<concrete proof>"`
-   (or `--verdict NOT_APPLICABLE --evidence "<reason>"` for pure refactors/helpers with no
-   runtime boundary). Empty or missing `--evidence` fails closed.
+   - If `.agents/sdlc-hooks.json` defines applicable blocking `before:verify:tier2` /
+     `verify:tier2` / `after:verify:tier2` command hooks, run
+     `node "<plugin-root>/scripts/run-hooks.mjs" --project . --hook verify:tier2` first (both
+     `--record-tier2 --verdict PASS` and `gh pr merge` enforce a fresh passing stamp).
+   - Ensure the working tree is clean (`--record-tier2` fails closed with `working_tree_dirty`
+     outside active `versionBump` allowlists) and record concrete evidence:
+     `node "<plugin-root>/scripts/run-hooks.mjs" --project . --record-tier2 --verdict PASS --evidence "<concrete proof>"`
+     (or `--verdict NOT_APPLICABLE --evidence "<reason>"` for pure refactors/helpers with no
+     runtime boundary; blocked with `tier2_not_applicable_disallowed` when any changed file
+     matches `tier2RequiredPaths`). Empty or missing `--evidence` fails closed.
 6. Run `after:verify:tier2` hooks if configured. If Tier 2 required any code fix, both the
    `review` and `tier2` stamps are invalidated — re-run Tier 1, delta fresh-context review
    (`--record-review --verdict PASS`), Tier 2, and `--record-tier2`.

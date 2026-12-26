@@ -43,12 +43,17 @@ UI/navigation flows, deployment manifests, or external integrations:
 - **Producer-to-consumer contract proof**: Integration tests crossing producer → consumer
   boundaries must feed real producer output into the consumer rather than hand-crafting synthetic
   payloads that can diverge in encoding, units, or precision.
-- **`HEAD`-bound Tier 2 stamp (`--record-tier2`)**: After live checks pass (or when no runtime
-  boundary applies), persist concrete evidence via
+- **`HEAD`-bound Tier 2 stamp (`--record-tier2`)**: After live checks pass (and after running
+  `run-hooks.mjs --hook verify:tier2` whenever `.agents/sdlc-hooks.json` defines applicable
+  blocking `before:verify:tier2` / `verify:tier2` / `after:verify:tier2` command hooks), persist
+  concrete evidence from a clean working tree via
   `node "<plugin-root>/scripts/run-hooks.mjs" --project . --record-tier2 --verdict PASS --evidence "<concrete proof>"`
-  (or `--verdict NOT_APPLICABLE --evidence "<reason>"`). Empty `--evidence` fails closed;
-  `bump-version.mjs` preserves valid `HEAD` stamps across version-bump-only diffs, and
-  `pretool-guard.mjs` blocks `gh pr merge` on missing or stale `tier2` stamps for non-docs diffs.
+  (or `--verdict NOT_APPLICABLE --evidence "<reason>"`). Empty `--evidence` and disallowed dirty
+  files (`working_tree_dirty`) fail closed; `tier2RequiredPaths` blocks `NOT_APPLICABLE`
+  (`tier2_not_applicable_disallowed`) at both recording and merge time; `bump-version.mjs` and
+  clean non-overlapping `origin/main` rebases/merges preserve valid `review`/`tier2` stamps
+  (while `before:pr` and CI must still run on the rebased `HEAD`); and `pretool-guard.mjs`
+  blocks `gh pr merge` on missing, stale, dirty, or non-compliant `tier2` stamps for non-docs diffs.
 - Do **not** run the full multi-hour suite on routine feature work unless `AGENTS.md` requires it.
 
 ### Fail-Closed Rule for Platform-Mismatched Hooks & Cloud / Headless Hosts
