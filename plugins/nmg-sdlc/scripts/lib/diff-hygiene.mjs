@@ -147,7 +147,9 @@ function collectDiffInputs(projectRoot, baseRef, run) {
     const res = run('git', args, { cwd: projectRoot });
     if (res?.status !== 0 || !res.stdout) continue;
     const parsed = parseUnifiedDiff(res.stdout);
-    addedLines.push(...parsed.addedLines);
+    for (const line of parsed.addedLines) {
+      addedLines.push(line);
+    }
     for (const [file, stat] of parsed.fileStats.entries()) {
       const existing = fileStats.get(file) ?? { added: 0, removed: 0 };
       fileStats.set(file, {
