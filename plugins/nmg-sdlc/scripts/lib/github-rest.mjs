@@ -67,9 +67,9 @@ export function resolveRepository(cwd, run = defaultRun, { timeoutMs = DEFAULT_G
 export function ghRestJson(
   cwd,
   args,
-  { run = defaultRun, description = 'GitHub REST call', timeoutMs = DEFAULT_GH_TIMEOUT_MS } = {},
+  { run = defaultRun, description = 'GitHub REST call', timeoutMs = DEFAULT_GH_TIMEOUT_MS, env = process.env } = {},
 ) {
-  const result = run('gh', ['api', ...args], { cwd, timeout: timeoutMs });
+  const result = run('gh', ['api', ...args], { cwd, timeout: timeoutMs, env });
   if (isTimedOut(result)) {
     throw new Error(`${description} timed out after ${Math.round(timeoutMs / 1000)}s`);
   }
@@ -96,13 +96,14 @@ export function paginateGitHubRest({
   pageSize = DEFAULT_PAGE_SIZE,
   maxPages = DEFAULT_MAX_PAGES,
   timeoutMs = DEFAULT_GH_TIMEOUT_MS,
+  env = process.env,
 } = {}) {
   const rows = [];
   for (let page = 1; page <= maxPages; page += 1) {
     const chunk = ghRestJson(
       cwd,
       ['--method', 'GET', pathWithoutQuery, '-f', `state=${state}`, '-f', `per_page=${pageSize}`, '-f', `page=${page}`],
-      { run, description: `${description} (page ${page})`, timeoutMs },
+      { run, description: `${description} (page ${page})`, timeoutMs, env },
     );
     if (!Array.isArray(chunk)) throw new Error(`${description} returned non-array`);
     rows.push(...chunk);
@@ -121,6 +122,7 @@ export function fetchOpenIssues({
   pageSize = DEFAULT_PAGE_SIZE,
   maxPages = DEFAULT_MAX_PAGES,
   timeoutMs = DEFAULT_GH_TIMEOUT_MS,
+  env = process.env,
 } = {}) {
   const rows = paginateGitHubRest({
     cwd,
@@ -131,6 +133,7 @@ export function fetchOpenIssues({
     pageSize,
     maxPages,
     timeoutMs,
+    env,
   });
   const issues = [];
   const seen = new Set();

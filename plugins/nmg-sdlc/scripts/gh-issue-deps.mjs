@@ -2,7 +2,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { defaultRun, ghRestJson, isCliEntry, resolveRepository } from './lib/github-rest.mjs';
+import { DEFAULT_GH_TIMEOUT_MS, defaultRun, ghRestJson, isCliEntry, resolveRepository } from './lib/github-rest.mjs';
 
 const POSITIVE_INT = /^[1-9]\d*$/;
 const API_VERSION_HEADER = 'X-GitHub-Api-Version: 2022-11-28';
@@ -31,14 +31,21 @@ function flattenPages(value) {
 /**
  * Create a pure-REST GitHub dependency client resolved from `git remote get-url origin`.
  */
-export function createDependencyClient({ cwd = process.cwd(), run = defaultRun } = {}) {
-  const repo = resolveRepository(cwd, run);
+export function createDependencyClient({
+  cwd = process.cwd(),
+  run = defaultRun,
+  env = process.env,
+  timeoutMs = DEFAULT_GH_TIMEOUT_MS,
+} = {}) {
+  const repo = resolveRepository(cwd, run, { timeoutMs, env });
   if (!repo) {
     throw new IssueDependencyError('dependency_unreadable', 'origin is not a GitHub repository');
   }
   return {
     cwd,
     run,
+    env,
+    timeoutMs,
     repository: repo.fullName,
     issueCache: new Map(),
     blockedByCache: new Map(),
@@ -55,6 +62,8 @@ export function readIssue(client, issueNumber) {
     raw = ghRestJson(client.cwd, [`repos/${client.repository}/issues/${number}`], {
       run: client.run,
       description: `Issue #${number}`,
+      timeoutMs: client.timeoutMs,
+      env: client.env,
     });
   } catch (error) {
     throw new IssueDependencyError('dependency_dangling', error.message, { issue: number });
@@ -91,7 +100,7 @@ export function readBlockedBy(client, issueNumber) {
         '-f',
         'per_page=100',
       ],
-      { run: client.run, description: `Blocked-by list for #${issue.number}` },
+      { run: client.run, description: `Blocked-by list for #${issue.number}`, timeoutMs: client.timeoutMs, env: client.env },
     );
   } catch (error) {
     throw new IssueDependencyError('dependency_unreadable', error.message);
@@ -224,7 +233,7 @@ export function applyDependencies(client, proposedEdges) {
       method === 'DELETE'
         ? ['api', '--method', 'DELETE', '-H', API_VERSION_HEADER, `${endpoint}/${blocker.id}`]
         : ['api', '--method', 'POST', '-H', API_VERSION_HEADER, endpoint, '-F', `issue_id=${blocker.id}`];
-    const result = client.run('gh', args, { cwd: client.cwd });
+    const result = client.run('gh', args, { cwd: client.cwd, env: client.env, timeout: client.timeoutMs });
     if (result?.status !== 0) return false;
     client.blockedByCache.delete(edge.issue);
     return true;

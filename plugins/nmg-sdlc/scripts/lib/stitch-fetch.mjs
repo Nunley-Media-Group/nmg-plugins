@@ -3,14 +3,20 @@ import path from 'node:path';
 import { defaultRun } from './github-rest.mjs';
 import { defaultHasBinary, normalizePlatform } from './hooks-core.mjs';
 import {
+  etagsMatch,
   extractRelativeHtmlAssets,
+  isBaselinePath,
   isValidStitchId,
   normalizeRelativePosix,
   resolveSafeScratchPath,
+  validateBaselineSlotPath,
 } from './stitch-parser.mjs';
 
 export const DEFAULT_TIMEOUT_SEC = 30;
 const BATCH_GET_CHUNK_SIZE = 10;
+const BASELINE_MANIFEST_PATH = '.baselines/manifest.json';
+const CLEARED_BASELINE_MARKER = '<!-- cleared -->';
+const BASELINE_META_COMMENT_RE = /<!--\s*nmg-stitch-baseline:\s*(\{[^}]*\})\s*-->/i;
 
 export const AUTH_ERROR_CODES = new Set([
   'MISSING_CANVAS_CREDENTIALS',
@@ -189,6 +195,100 @@ function resolveCanonicalUrl(resource, id, projectId, fallbackUrl, ctx) {
   return fallbackUrl;
 }
 
+function extractEmbeddedBaselineEtag(htmlContent) {
+  const match = BASELINE_META_COMMENT_RE.exec(String(htmlContent ?? ''));
+  if (!match) return null;
+  const meta = safeParseJson(match[1]);
+  return typeof meta?.etag === 'string' ? meta.etag : null;
+}
+
+function resolveOffCanvasBaseline({
+  node,
+  sourceUri,
+  pinnedEtag,
+  projectId,
+  projectOutDir,
+  filePathSet,
+  getManifest,
+  ctx,
+}) {
+  if (!sourceUri || !pinnedEtag) return null;
+  const manifest = getManifest();
+  const entries = Array.isArray(manifest?.entries) ? manifest.entries : [];
+  const matchingEntries = entries.filter(
+    (entry) =>
+      entry &&
+      entry.status !== 'cleared' &&
+      normalizeRelativePosix(entry.sourceUri) === sourceUri &&
+      (!entry.nodeId || String(entry.nodeId) === String(node.id)) &&
+      etagsMatch(entry.etag, pinnedEtag),
+  );
+  if (Number.isSafeInteger(ctx.issueNumber) && ctx.issueNumber > 0) {
+    matchingEntries.sort((a, b) => {
+      const aExact = Number(a.issueNumber) === ctx.issueNumber ? 0 : 1;
+      const bExact = Number(b.issueNumber) === ctx.issueNumber ? 0 : 1;
+      return aExact - bExact;
+    });
+  }
+
+  const candidates = [];
+  const addCandidate = (rel) => {
+    const valid = validateBaselineSlotPath(rel);
+    if (!valid || candidates.includes(valid)) return;
+    candidates.push(valid);
+  };
+  for (const entry of matchingEntries) addCandidate(entry.slotPath);
+  addCandidate(`.baselines/${sourceUri}`);
+  addCandidate(`.baselines/slot-2/${sourceUri}`);
+  if (Number.isSafeInteger(ctx.issueNumber) && ctx.issueNumber > 0) {
+    addCandidate(`.baselines/issue-${ctx.issueNumber}/${sourceUri}`);
+  }
+
+  const baselinesRoot = path.join(projectOutDir, '.baselines');
+  for (const candidate of candidates) {
+    if (filePathSet.size > 0 && !filePathSet.has(candidate)) continue;
+    // Skip slots actively owned by a manifest entry for a different `(nodeId, sourceUri, etag)`.
+    const conflictingActive = entries.find(
+      (entry) =>
+        entry &&
+        entry.status !== 'cleared' &&
+        validateBaselineSlotPath(entry.slotPath) === candidate &&
+        (normalizeRelativePosix(entry.sourceUri) !== sourceUri ||
+          (entry.nodeId && String(entry.nodeId) !== String(node.id)) ||
+          !etagsMatch(entry.etag, pinnedEtag)),
+    );
+    if (conflictingActive) continue;
+    const relInsideBaselines = candidate.slice('.baselines/'.length);
+    try {
+      resolveSafeScratchPath(baselinesRoot, relInsideBaselines);
+    } catch {
+      continue;
+    }
+    const slotRes = runStitchJson(
+      ['get', 'file', candidate, '--allow-missing', '--project', projectId, '--json'],
+      ctx,
+    );
+    throwIfAuthError(slotRes);
+    if (!slotRes.ok || slotRes.data?.missing === true || typeof slotRes.data?.content !== 'string') {
+      continue;
+    }
+    const content = slotRes.data.content;
+    if (!content.trim() || content.trim() === CLEARED_BASELINE_MARKER) continue;
+
+    const manifestMatched = matchingEntries.some(
+      (entry) => normalizeRelativePosix(entry.slotPath) === candidate,
+    );
+    const embeddedEtag = extractEmbeddedBaselineEtag(content);
+    const itemEtag = slotRes.data?.etag ?? null;
+    if (!manifestMatched && !etagsMatch(embeddedEtag, pinnedEtag) && !etagsMatch(itemEtag, pinnedEtag)) {
+      continue;
+    }
+    const localPath = writeScratchTextFile(projectOutDir, candidate, content);
+    return { slotPath: candidate, localPath, etag: pinnedEtag };
+  }
+  return null;
+}
+
 /**
  * Fetch Canvas (DESIGN_V2) DESIGN.md, screen HTML, and sibling assets into scratch storage.
  */
@@ -237,6 +337,7 @@ export function fetchCanvasProject(projectRef, projectMeta, projectOutDir, ctx) 
     }
   } else {
     for (const node of allNodes) {
+      if (isBaselinePath(node.sourceUri ?? '')) continue;
       if (node.type === 'screen' || node.sourceType === 'SCREEN') targetNodes.push(node);
     }
   }
@@ -323,6 +424,26 @@ export function fetchCanvasProject(projectRef, projectMeta, projectOutDir, ctx) 
     `https://stitch.google.com/projects/${projectId}`,
     ctx,
   );
+  let manifestLoaded = false;
+  let manifestCache = null;
+  const getManifest = () => {
+    if (manifestLoaded) return manifestCache;
+    manifestLoaded = true;
+    if (filePathSet.size > 0 && !filePathSet.has(BASELINE_MANIFEST_PATH)) {
+      manifestCache = null;
+      return manifestCache;
+    }
+    const manRes = runStitchJson(
+      ['get', 'file', BASELINE_MANIFEST_PATH, '--allow-missing', '--project', projectId, '--json'],
+      ctx,
+    );
+    throwIfAuthError(manRes);
+    if (manRes.ok && manRes.data?.missing !== true && typeof manRes.data?.content === 'string') {
+      manifestCache = safeParseJson(manRes.data.content);
+    }
+    return manifestCache;
+  };
+
   const screens = targetNodes.map((node) => {
     const sourceUri = node.sourceUri ? normalizeRelativePosix(node.sourceUri) : null;
     const fetched = sourceUri ? fetchedFiles.get(sourceUri) : null;
@@ -336,18 +457,59 @@ export function fetchCanvasProject(projectRef, projectMeta, projectOutDir, ctx) 
       `https://stitch.google.com/projects/${projectId}?node-id=${node.id}`,
       ctx,
     );
+
+    const nodeId = String(node.id);
+    const liveEtag = fetched?.etag ?? node.etag ?? null;
+    const pinnedEtag =
+      projectRef.nodeEtags?.[nodeId] ?? (sourceUri ? projectRef.fileEtags?.[sourceUri] : null) ?? null;
+    let divergedByFutureIssue = false;
+    let baselineSource = 'live';
+    let baselineSlotPath = null;
+    let htmlPath = fetched?.localPath ?? null;
+    let effectiveEtag = liveEtag;
+
+    if (pinnedEtag && liveEtag && !etagsMatch(liveEtag, pinnedEtag)) {
+      divergedByFutureIssue = true;
+      const baseline = resolveOffCanvasBaseline({
+        node,
+        sourceUri,
+        pinnedEtag,
+        projectId,
+        projectOutDir,
+        filePathSet,
+        getManifest,
+        ctx,
+      });
+      if (baseline) {
+        baselineSource = 'off_canvas_baseline';
+        baselineSlotPath = baseline.slotPath;
+        htmlPath = baseline.localPath;
+        effectiveEtag = pinnedEtag;
+      } else {
+        warnings.push(
+          `Screen "${nodeId}" (${sourceUri ?? 'unknown'}) live ETag ${liveEtag} differs from pinned ETag ${pinnedEtag}, and no matching off-canvas baseline was found.`,
+        );
+      }
+    }
+
     return {
-      id: String(node.id),
-      title: node.title ?? node.label ?? String(node.id),
+      id: nodeId,
+      title: node.title ?? node.label ?? nodeId,
       type: node.type ?? 'screen',
       sourceUri,
       url: nodeUrl,
       width: node.width ?? null,
       height: node.height ?? null,
       deviceType: node.deviceType ?? null,
-      htmlPath: fetched?.localPath ?? null,
+      htmlPath,
+      ...(baselineSource === 'off_canvas_baseline' ? { liveHtmlPath: fetched?.localPath ?? null } : {}),
       imagePath: null,
-      etag: fetched?.etag ?? node.etag ?? null,
+      etag: effectiveEtag,
+      baselineSource,
+      liveEtag,
+      pinnedEtag,
+      divergedByFutureIssue,
+      baselineSlotPath,
     };
   });
 
@@ -461,6 +623,11 @@ export function fetchClassicProject(projectRef, projectMeta, projectOutDir, ctx)
       htmlPath: dlRes.ok ? dlRes.data?.htmlPath ?? null : null,
       imagePath: dlRes.ok ? dlRes.data?.imagePath ?? dlRes.data?.screenshotPath ?? null : null,
       etag: null,
+      baselineSource: 'live',
+      liveEtag: null,
+      pinnedEtag: null,
+      divergedByFutureIssue: false,
+      baselineSlotPath: null,
     });
   }
 

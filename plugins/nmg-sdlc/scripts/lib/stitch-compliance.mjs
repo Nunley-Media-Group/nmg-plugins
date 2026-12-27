@@ -1,4 +1,4 @@
-import { normalizeRelativePosix } from './stitch-parser.mjs';
+import { isBaselinePath, normalizeRelativePosix } from './stitch-parser.mjs';
 
 export const DEFAULT_TOUCH_TARGET_BY_SURFACE = Object.freeze({
   mobile: 44,
@@ -117,9 +117,10 @@ function isScreenLikeNode(node) {
   if (!node || typeof node !== 'object') return false;
   const type = String(node.type ?? '').trim().toLowerCase();
   const sourceType = String(node.sourceType ?? '').trim().toUpperCase();
-  const sourceUri = String(node.sourceUri ?? node.path ?? '').trim().toLowerCase();
+  const sourceUri = normalizeRelativePosix(node.sourceUri ?? node.path ?? '');
+  if (sourceUri && isBaselinePath(sourceUri)) return false;
   if (type === 'screen' || type === 'html' || sourceType === 'SCREEN') return true;
-  if (sourceUri && /\.html?$/.test(sourceUri)) return true;
+  if (sourceUri && /\.html?$/i.test(sourceUri)) return true;
   return !type && !sourceType;
 }
 
@@ -141,14 +142,22 @@ function parseVersionedName(rawText) {
 }
 
 /**
- * Audit Stitch Canvas nodes (and optional screen registry) for hygiene violations:
- * untitled nodes, duplicate screen titles, candidate/superseded variants, and orphans.
+ * Audit Stitch Canvas nodes (and optional screen registry + open-issue future node IDs)
+ * for hygiene violations: untitled nodes, duplicate screen titles, candidate/superseded
+ * variants, and true unregistered orphans. Off-canvas `.baselines/` entries are ignored.
  */
-export function auditStitchHygiene({ nodes = [], registry = null } = {}) {
+export function auditStitchHygiene({ nodes = [], registry = null, futureNodeIds = [] } = {}) {
   const violations = [];
   const warnings = [];
   const nodeList = Array.isArray(nodes) ? nodes : [];
   const screenNodes = nodeList.filter(isScreenLikeNode);
+  const futureIdSet = new Set();
+  if (futureNodeIds && typeof futureNodeIds[Symbol.iterator] === 'function' && typeof futureNodeIds !== 'string') {
+    for (const rawId of futureNodeIds) {
+      const cleaned = String(rawId ?? '').trim();
+      if (cleaned) futureIdSet.add(cleaned);
+    }
+  }
   const titleBuckets = new Map();
   const versionEntriesByTitle = [];
   const versionEntriesByPath = [];
@@ -241,18 +250,26 @@ export function auditStitchHygiene({ nodes = [], registry = null } = {}) {
   checkVersionPairs(versionEntriesByTitle, 'title');
   checkVersionPairs(versionEntriesByPath, 'path');
 
+  const futureMatchedNodeIds = [];
   if (registry && typeof registry === 'object' && Array.isArray(registry.screens)) {
     const registeredIds = new Set(registry.screens.map((s) => String(s?.nodeId ?? '').trim()).filter(Boolean));
     const presentIds = new Set(screenNodes.map((n) => String(n?.id ?? '').trim()).filter(Boolean));
     for (const node of screenNodes) {
       const id = String(node.id ?? '').trim();
+      if (id && !registeredIds.has(id) && futureIdSet.has(id)) {
+        if (!futureMatchedNodeIds.includes(id)) futureMatchedNodeIds.push(id);
+        continue;
+      }
       if (!id || !registeredIds.has(id)) {
+        const suffix = futureIdSet.size > 0
+          ? ' or referenced by an open GitHub issue Design Reference.'
+          : '.';
         violations.push({
           code: 'orphaned_node',
           nodeId: id || null,
           title: String(node.title ?? node.label ?? '').trim() || null,
           sourceUri: normalizeRelativePosix(node.sourceUri ?? node.path ?? '') || null,
-          message: `Stitch node "${id || '(unknown)'}" is not registered in screen-registry.json.`,
+          message: `Stitch node "${id || '(unknown)'}" is not registered in screen-registry.json${suffix}`,
         });
       }
     }
@@ -268,6 +285,7 @@ export function auditStitchHygiene({ nodes = [], registry = null } = {}) {
       }
     }
   }
+  futureMatchedNodeIds.sort(cmpStr);
 
   const byCode = {};
   for (const v of violations) byCode[v.code] = (byCode[v.code] ?? 0) + 1;
@@ -278,6 +296,8 @@ export function auditStitchHygiene({ nodes = [], registry = null } = {}) {
     summary: {
       totalNodes: nodeList.length,
       screenNodes: screenNodes.length,
+      futureNodeIds: futureIdSet.size,
+      futureMatchedNodeIds,
       violations: violations.length,
       warnings: warnings.length,
       byCode,
