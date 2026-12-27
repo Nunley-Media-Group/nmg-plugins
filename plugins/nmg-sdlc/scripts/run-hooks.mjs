@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { defaultRun, isCliEntry } from './lib/github-rest.mjs';
 import { runDiffHygiene } from './lib/diff-hygiene.mjs';
@@ -20,16 +21,21 @@ import {
   isEventStampFresh,
   isReviewStampValid,
   isTier2StampValid,
+  isVisualParityRequired,
+  loadDesignParityConfig,
   loadHooksConfig,
   matchesAnyPath,
   normalizePlatform,
   normalizePosixPath,
   readStamp,
   resolveBaseRef,
+  validateVisualParityReports,
   verifyTier2HookStamp,
   writeStamp,
 } from './lib/hooks-core.mjs';
 
+const SCRIPTS_DIR = path.dirname(fileURLToPath(import.meta.url));
+const DESIGN_TOKEN_PARITY_EVENTS = new Set(['verify:tier1', 'pre-push']);
 const MAX_SNIPPET_CHARS = 1000;
 
 function snippet(text) {
@@ -178,6 +184,56 @@ export function runHooks({
                 : undefined,
           });
         }
+      }
+    }
+  }
+
+  // Auto-run design token / font / contract parity gate when opted in via .stitch/design-parity.json
+  if (DESIGN_TOKEN_PARITY_EVENTS.has(event) && !docsAndAssetsOnly) {
+    const parityConfig = loadDesignParityConfig(resolvedRoot);
+    if (parityConfig?.enforce === true) {
+      const parityScript = path.join(SCRIPTS_DIR, 'design-token-parity.mjs');
+      const parityRes = run(process.execPath, [parityScript, '--project', resolvedRoot, '--json'], {
+        cwd: resolvedRoot,
+        env,
+        timeout: 120000,
+      });
+      const timedOut = Boolean(parityRes?.error?.code === 'ETIMEDOUT' || parityRes?.signal === 'SIGTERM');
+      const parityExitCode = parityRes?.status ?? null;
+      if (!timedOut && parityExitCode === 0) {
+        results.push({
+          id: 'builtin:design-token-parity',
+          event,
+          type: 'builtin',
+          status: 'passed',
+          onFail: 'block',
+          exitCode: 0,
+          stdoutSnippet: snippet(parityRes?.stdout),
+        });
+      } else {
+        let parsedParity = null;
+        try {
+          parsedParity = JSON.parse(String(parityRes?.stdout ?? ''));
+        } catch {
+          parsedParity = null;
+        }
+        const findings = Array.isArray(parsedParity?.violations) ? parsedParity.violations : undefined;
+        results.push({
+          id: 'builtin:design-token-parity',
+          event,
+          type: 'builtin',
+          status: 'failed',
+          reason: timedOut ? 'timeout' : 'design_token_parity_failed',
+          onFail: 'block',
+          exitCode: parityExitCode,
+          timedOut,
+          ...(findings ? { findings } : {}),
+          stdoutSnippet: snippet(parityRes?.stdout),
+          stderrSnippet: snippet(parityRes?.stderr || parityRes?.error?.message),
+          remediation: timedOut
+            ? 'design-token-parity.mjs exceeded 120s timeout.'
+            : 'Fix the design token, font, or Stitch contract parity violations reported by design-token-parity.mjs and re-run.',
+        });
       }
     }
   }
@@ -403,6 +459,9 @@ export function recordTier2Stamp({
   projectRoot,
   verdict,
   evidence = '',
+  visualParityReports = [],
+  visualParityInspected = false,
+  requireVisualParity = false,
   baseRef = null,
   run = defaultRun,
   now = () => new Date(),
@@ -462,6 +521,30 @@ export function recordTier2Stamp({
     }
   }
 
+  const visualParityRequired = Boolean(
+    requireVisualParity || isVisualParityRequired(hooksConfig, changedFiles, docsOnly),
+  );
+  const reportPaths = (Array.isArray(visualParityReports) ? visualParityReports : [visualParityReports])
+    .map((p) => String(p ?? '').trim())
+    .filter(Boolean);
+
+  let visualParitySummaries = [];
+  if (visualParityRequired && normalizedVerdict === 'NOT_APPLICABLE') {
+    throw new HookConfigError(
+      'visual_parity_required',
+      'Cannot record Tier 2 verdict NOT_APPLICABLE because visual parity is required. Run visual-parity-check.mjs, inspect the 3-up composite diff PNG(s), and record --verdict PASS with --visual-parity-report and --visual-parity-inspected.',
+    );
+  }
+  if (visualParityRequired || (reportPaths.length > 0 && normalizedVerdict === 'PASS')) {
+    const vpCheck = validateVisualParityReports(resolvedRoot, reportPaths, {
+      inspected: Boolean(visualParityInspected),
+    });
+    if (!vpCheck.ok) {
+      throw new HookConfigError(vpCheck.reasonCode, vpCheck.message);
+    }
+    visualParitySummaries = vpCheck.summaries;
+  }
+
   const preservedVersionBump = collectActiveVersionBumpForHead(stamp, head);
   const fingerprint = computePrDiffFingerprint(resolvedRoot, {
     run,
@@ -475,6 +558,11 @@ export function recordTier2Stamp({
     head,
     evidence: trimmedEvidence,
     recordedAt: now().toISOString(),
+    visualParity: {
+      required: visualParityRequired,
+      inspected: Boolean(visualParityInspected),
+      reports: visualParitySummaries,
+    },
     ...(fingerprint ?? {}),
     ...(preservedVersionBump ? { versionBump: preservedVersionBump } : {}),
   };
@@ -526,7 +614,7 @@ function usage() {
     'Usage:\n' +
     '  run-hooks.mjs --project <dir> --hook <event> [--base <ref>]\n' +
     '  run-hooks.mjs --project <dir> --record-review --verdict <PASS|CHANGES_REQUIRED> [--notes "<text>"] [--base <ref>]\n' +
-    '  run-hooks.mjs --project <dir> --record-tier2 --verdict <PASS|NOT_APPLICABLE> --evidence "<text>" [--base <ref>]\n' +
+    '  run-hooks.mjs --project <dir> --record-tier2 --verdict <PASS|NOT_APPLICABLE> --evidence "<text>" [--visual-parity-report <json>]... [--visual-parity-inspected] [--require-visual-parity] [--base <ref>]\n' +
     '  run-hooks.mjs --project <dir> --status [--base <ref>]\n'
   );
 }
@@ -556,6 +644,9 @@ export function runCli(
         verdict: { type: 'string' },
         notes: { type: 'string', default: '' },
         evidence: { type: 'string', default: '' },
+        'visual-parity-report': { type: 'string', multiple: true, default: [] },
+        'visual-parity-inspected': { type: 'boolean', default: false },
+        'require-visual-parity': { type: 'boolean', default: false },
         status: { type: 'boolean', default: false },
         help: { type: 'boolean', default: false },
       },
@@ -608,6 +699,9 @@ export function runCli(
         projectRoot: values.project,
         verdict: values.verdict,
         evidence: values.evidence,
+        visualParityReports: values['visual-parity-report'],
+        visualParityInspected: values['visual-parity-inspected'],
+        requireVisualParity: values['require-visual-parity'],
         baseRef: values.base ?? null,
         run,
         now,

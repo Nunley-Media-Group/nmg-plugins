@@ -37,7 +37,11 @@ Resolve scripts relative to this plugin root (`<plugin-root>` = parent of `skill
   section or Stitch Canvas URLs (`https://stitch.google.com/projects/...`), run
   `node "<plugin-root>/scripts/stitch-design-ref.mjs" --project . --issue <N>` (or `--issue-body <path>`)
   to fetch `DESIGN.md`, target screen HTML, and sibling assets into scratch storage outside the
-  repo working tree. Issues without a Design Reference short-circuit immediately (`no_design_ref`).
+  repo working tree. When extracting structured layout/token contracts or checking repo parity,
+  use `stitch-extract-contract.mjs` and `design-token-parity.mjs` (including
+  `--check-stitch-hygiene <nodes-json>` to confirm Stitch Canvas will only ever reflect the
+  current and next state with superseded candidate nodes removed). Issues without a Design Reference
+  short-circuit immediately (`no_design_ref`).
   If `stitch` CLI is unavailable or unauthenticated (`unavailable` / `unauthenticated`), use any
   committed local `DESIGN.md` fallback and record a non-blocking warning in the PR Verification Summary.
 - **Versioning & onboarding conflict preflight**: If a root `VERSION` file exists,
@@ -121,11 +125,15 @@ architectural, resilience, and rollout defects are fixed before running simulato
 3. **Capture & Self-Inspect Evidence**: For UI, mobile, web, or head-unit changes, capture
    real screenshots and/or screen recordings and **actively inspect the images, video frames,
    and runtime/crash logs** before claiming done. When the issue includes a `## Design Reference`
-   and Stitch artifacts are available, compare live captures side-by-side against the referenced
+   and Stitch artifacts are available, compare live captures against the referenced
    Stitch mockup(s) (render Canvas HTML locally via `stitch serve` / headless capture, falling
    back to `DESIGN.md` + screen HTML/CSS layout inspection if CDN/render fails, or use downloaded
    classic PNGs) across placement, spacing, contrast, expanded/collapsed states, and light/dark
-   parity, and record explicit visual-parity evidence in the PR `AC → Verification Evidence` table.
+   parity: run `visual-parity-check.mjs` to produce a passing quantitative report + 3-up composite
+   diff PNG (`[Mock | Live | Heatmap + Alignment Guides]`), visually inspect every 3-up composite
+   PNG, confirm Canvas hygiene (only current and next state; superseded candidate nodes removed
+   via `design-token-parity.mjs --check-stitch-hygiene`), and record explicit visual-parity
+   evidence in the PR `AC → Verification Evidence` table.
 4. **Tier 3 (only if requested or pre-release)**: Full multi-platform / full E2E suite.
 5. **Record the `HEAD`-bound Tier 2 stamp**:
    - If `.agents/sdlc-hooks.json` defines applicable blocking `before:verify:tier2` /
@@ -135,9 +143,14 @@ architectural, resilience, and rollout defects are fixed before running simulato
    - Ensure the working tree is clean (`--record-tier2` fails closed with `working_tree_dirty`
      outside active `versionBump` allowlists) and record concrete evidence:
      `node "<plugin-root>/scripts/run-hooks.mjs" --project . --record-tier2 --verdict PASS --evidence "<concrete proof>"`
-     (or `--verdict NOT_APPLICABLE --evidence "<reason>"` for pure refactors/helpers with no
-     runtime boundary; blocked with `tier2_not_applicable_disallowed` when any changed file
-     matches `tier2RequiredPaths`). Empty or missing `--evidence` fails closed.
+     (on UI PRs with `## Design Reference` or when `requireVisualParity` /
+     `visualParityRequiredPaths` applies, also pass `--visual-parity-report <json>` for each
+     passing report and `--visual-parity-inspected` after visually inspecting every 3-up composite
+     diff PNG; or `--verdict NOT_APPLICABLE --evidence "<reason>"` for pure refactors/helpers with
+     no runtime boundary — blocked with `tier2_not_applicable_disallowed` when any changed file
+     matches `tier2RequiredPaths`, and blocked with `visual_parity_required` /
+     `visual_parity_uninspected` / `visual_parity_failed` / `visual_parity_missing_artifact` when
+     visual parity gates fail). Empty or missing `--evidence` fails closed.
 6. Run `after:verify:tier2` hooks if configured. If Tier 2 required any code fix, both the
    `review` and `tier2` stamps are invalidated — re-run Tier 1, delta fresh-context review
    (`--record-review --verdict PASS`), Tier 2, and `--record-tier2`.

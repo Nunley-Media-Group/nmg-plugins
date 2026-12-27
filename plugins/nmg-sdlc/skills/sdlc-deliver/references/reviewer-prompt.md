@@ -59,9 +59,16 @@ the universal anti-slop delivery bar below, and the repository's `REVIEW.md` che
     the drifted test or the regressed implementation so it passes.
 11. **Design Reference & Token Fidelity (Stitch / `DESIGN.md`, when present)**: When the
     issue includes `## Design Reference` or Stitch Canvas URLs, inspect the fetched `DESIGN.md`
-    and target screen HTML (`stitch-design-ref.mjs` scratch outputs, or committed local fallback)
-    against the diff. Report mismatches in layout hierarchy, color/spacing/typography tokens,
-    component structure, expanded/collapsed state variants, or light/dark parity as `Important`.
+    and target screen HTML (`stitch-design-ref.mjs` scratch outputs, `stitch-extract-contract.mjs`
+    contract, `design-token-parity.mjs` parity check, or committed local fallback) against the
+    diff. Report mismatches in layout hierarchy, color/spacing/typography tokens, component
+    structure, expanded/collapsed state variants, or light/dark parity as `Important`. Confirm
+    Stitch Canvas hygiene (Canvas must **only ever reflect the current and next state**;
+    superseded candidate nodes must be removed after a design selection, auditable via
+    `design-token-parity.mjs --check-stitch-hygiene`). On UI PRs with `## Design Reference`,
+    confirm a passing `visual-parity-check.mjs` report, visual inspection of every 3-up
+    composite diff PNG (`[Mock | Live | Heatmap + Alignment Guides]`), and
+    `--visual-parity-report` + `--visual-parity-inspected` on `--record-tier2`.
     Skip cleanly when the issue has no design reference; note explicitly if `stitch` CLI was
     unavailable/unauthenticated and only local fallback or code review was possible.
 
