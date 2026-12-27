@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { defaultRun } from './github-rest.mjs';
-import { isDocsOrAssetFile, normalizePosixPath } from './hooks-core.mjs';
+import { fileMatchesPatterns, isDocsOrAssetFile, normalizePosixPath } from './hooks-core.mjs';
 
 export const BUILTIN_CHECK_IDS = [
   'skipped-tests',
@@ -213,6 +213,7 @@ export function runDiffHygiene({
   projectRoot,
   baseRef = null,
   builtinsConfig = true,
+  fileBloatIgnorePaths = [],
   run = defaultRun,
 } = {}) {
   if (builtinsConfig === false) {
@@ -222,6 +223,12 @@ export function runDiffHygiene({
   const disabled = new Set(
     Array.isArray(builtinsConfig?.disable) ? builtinsConfig.disable.map((id) => String(id).trim()) : [],
   );
+  const bloatIgnorePatterns = Array.isArray(fileBloatIgnorePaths)
+    ? fileBloatIgnorePaths
+        .map((p) => String(p ?? '').trim())
+        .filter((p) => p && (!p.startsWith('!') || p.slice(1).trim().length > 0))
+    : [];
+  const hasPositiveBloatIgnore = bloatIgnorePatterns.some((p) => !p.startsWith('!'));
   const maxFileLines =
     typeof builtinsConfig?.maxFileLines === 'number' && builtinsConfig.maxFileLines > 0
       ? builtinsConfig.maxFileLines
@@ -281,6 +288,7 @@ export function runDiffHygiene({
   if (!disabled.has('file-bloat')) {
     for (const [file, stat] of fileStats.entries()) {
       if (!isProductionBloatCandidate(file)) continue;
+      if (hasPositiveBloatIgnore && fileMatchesPatterns(file, bloatIgnorePatterns)) continue;
       if (stat.added > maxAddedLines) {
         findingsByCheck.get('file-bloat').push({
           check: 'file-bloat',

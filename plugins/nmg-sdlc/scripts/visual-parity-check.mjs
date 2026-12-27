@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { isCliEntry } from './lib/github-rest.mjs';
+import { loadHooksConfig } from './lib/hooks-core.mjs';
 import {
   PngDecodeError,
   VisualParityInputError,
@@ -11,6 +12,8 @@ import {
   decodePng,
   renderCompositeDiffPng,
 } from './lib/png-diff.mjs';
+import { VALID_SURFACES } from './lib/stitch-contract.mjs';
+import { validateVisualParityThresholds } from './lib/visual-parity-gate.mjs';
 
 export const VISUAL_PARITY_SCHEMA_VERSION = 1;
 
@@ -20,37 +23,104 @@ export const DEFAULT_THRESHOLDS = {
   maxMismatchFraction: 0.05,
   maxAlignDeltaDp: 4,
   aspectTolerance: 0.04,
+  verticalOffsetSearchPx: 0,
 };
 
 const HELP_TEXT = `Usage: node scripts/visual-parity-check.mjs --mock <png> --live <png> --out <3up.png> [options]
 
 Required:
-  --mock <png>                   Reference/mock PNG path
-  --live <png>                   Live captured PNG path
-  --out <3up.png>                Output 3-up composite PNG path
+  --mock <png>                     Reference/mock PNG path
+  --live <png>                     Live captured PNG path
+  --out <3up.png>                  Output 3-up composite PNG path
 
 Optional:
-  --report <json>                Write JSON report to path
-  --contract <json>              Design contract JSON (viewport, elements, screenId)
-  --masks <json>                 ROI masks JSON array or { masks: [...] }
-  --registry <json>              Screen registry JSON (requires --screen)
-  --screen <id>                  Screen ID to resolve from --registry
-  --live-boxes <json>            Live element bounding boxes JSON for alignment/overlap/clip checks
-  --delta-e-threshold <n>        Per-pixel CIEDE2000 JND threshold (default: 2.3)
-  --max-mean-delta-e <n>         Maximum mean CIEDE2000 (default: 3.5)
-  --max-mismatch-fraction <n>    Maximum fraction of pixels > delta-e-threshold (default: 0.05)
-  --max-align-delta-dp <n>       Maximum alignment delta in dp/pt (default: 4)
-  --aspect-tolerance <n>         Maximum relative aspect ratio mismatch (default: 0.04)
-  --help                         Show this help message
+  --project <dir>                  Project root to load .agents/sdlc-hooks.json (default: cwd)
+  --surface <name>                 Target surface (${[...VALID_SURFACES].join('|')})
+  --report <json>                  Write JSON report to path
+  --contract <json>                Design contract JSON (viewport, elements, screenId, surface)
+  --masks <json>                   ROI masks JSON array or { masks: [...] }
+  --registry <json>                Screen registry JSON (requires --screen)
+  --screen <id>                    Screen ID to resolve from --registry
+  --live-boxes <json>              Live element bounding boxes JSON for alignment/overlap/clip checks
+  --delta-e-threshold <n>          Per-pixel CIEDE2000 JND threshold (default: 2.3)
+  --max-mean-delta-e <n>           Maximum mean CIEDE2000 (default: 3.5)
+  --max-mismatch-fraction <n>      Maximum fraction of pixels > delta-e-threshold (default: 0.05)
+  --max-align-delta-dp <n>         Maximum alignment delta in dp/pt (default: 4)
+  --aspect-tolerance <n>           Maximum relative aspect ratio mismatch (default: 0.04)
+  --vertical-offset-search-px <n>  Integer vertical shift search radius in mock-PNG px after resizing live (default: 0)
+  --help                           Show this help message
 `;
 
-function parseNonNegativeNumber(raw, flagName, defaultValue) {
-  if (raw === undefined || raw === null || raw === '') return defaultValue;
-  const num = Number(raw);
+const CANONICAL_NUMBER_RE = /^(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+const CANONICAL_UINT_RE = /^\d+$/;
+
+function parseNonNegativeNumber(raw, flagName) {
+  if (raw === undefined || raw === null) return undefined;
+  const trimmed = String(raw).trim();
+  if (!CANONICAL_NUMBER_RE.test(trimmed)) {
+    throw new VisualParityInputError('invalid_flag', `Flag ${flagName} must be a finite non-negative number (got "${raw}")`);
+  }
+  const num = Number(trimmed);
   if (!Number.isFinite(num) || num < 0) {
     throw new VisualParityInputError('invalid_flag', `Flag ${flagName} must be a finite non-negative number (got "${raw}")`);
   }
   return num;
+}
+
+function parseNonNegativeInteger(raw, flagName) {
+  if (raw === undefined || raw === null) return undefined;
+  const trimmed = String(raw).trim();
+  if (!CANONICAL_UINT_RE.test(trimmed)) {
+    throw new VisualParityInputError('invalid_flag', `Flag ${flagName} must be a non-negative integer (got "${raw}")`);
+  }
+  const num = Number(trimmed);
+  if (!Number.isSafeInteger(num) || num < 0) {
+    throw new VisualParityInputError('invalid_flag', `Flag ${flagName} must be a non-negative integer (got "${raw}")`);
+  }
+  return num;
+}
+
+function resolveSurface({ explicitSurface, registryEntry, contract }) {
+  for (const [label, candidate] of [
+    ['--surface', explicitSurface],
+    ['registry surface', registryEntry?.surface],
+    ['contract surface', contract?.surface],
+  ]) {
+    if (candidate === undefined || candidate === null) continue;
+    if (typeof candidate !== 'string' || !VALID_SURFACES.has(candidate)) {
+      throw new VisualParityInputError(
+        'invalid_flag',
+        `Invalid ${label} "${candidate}" (valid: ${[...VALID_SURFACES].join(', ')})`,
+      );
+    }
+    return candidate;
+  }
+  return null;
+}
+
+function resolveEffectiveThresholds({ hooksConfig, surface, registryEntry, cliOverrides }) {
+  const effective = { ...DEFAULT_THRESHOLDS };
+  const vpConfig = hooksConfig?.visualParity;
+  if (vpConfig?.default) Object.assign(effective, vpConfig.default);
+  if (surface && vpConfig?.surfaces?.[surface]) Object.assign(effective, vpConfig.surfaces[surface]);
+  if (registryEntry?.thresholds !== undefined) {
+    const label = `registry screen "${registryEntry.screenId ?? registryEntry.id ?? ''}" thresholds`;
+    Object.assign(
+      effective,
+      validateVisualParityThresholds(registryEntry.thresholds, label, VisualParityInputError, 'invalid_registry_thresholds'),
+    );
+  }
+  const cleanCli = {};
+  for (const [key, value] of Object.entries(cliOverrides)) {
+    if (value !== undefined) cleanCli[key] = value;
+  }
+  if (Object.keys(cleanCli).length > 0) {
+    Object.assign(
+      effective,
+      validateVisualParityThresholds(cleanCli, 'CLI threshold overrides', VisualParityInputError, 'invalid_flag'),
+    );
+  }
+  return effective;
 }
 
 function readJsonFile(filePath, label, readFile) {
@@ -119,17 +189,20 @@ export function runVisualParityCheck({
   mockPath,
   livePath,
   outPath,
+  projectPath = null,
+  surface = null,
   reportPath = null,
   contractPath = null,
   masksPath = null,
   registryPath = null,
   screenId = null,
   liveBoxesPath = null,
-  deltaEThreshold = DEFAULT_THRESHOLDS.deltaEThreshold,
-  maxMeanDeltaE = DEFAULT_THRESHOLDS.maxMeanDeltaE,
-  maxMismatchFraction = DEFAULT_THRESHOLDS.maxMismatchFraction,
-  maxAlignDeltaDp = DEFAULT_THRESHOLDS.maxAlignDeltaDp,
-  aspectTolerance = DEFAULT_THRESHOLDS.aspectTolerance,
+  deltaEThreshold,
+  maxMeanDeltaE,
+  maxMismatchFraction,
+  maxAlignDeltaDp,
+  aspectTolerance,
+  verticalOffsetSearchPx,
   cwd = process.cwd(),
   readFile = readFileSync,
   writeFile = writeFileSync,
@@ -141,6 +214,13 @@ export function runVisualParityCheck({
   if (registryPath && !screenId) {
     throw new VisualParityInputError('missing_flag', 'Flag --screen is required when --registry is provided');
   }
+
+  if (projectPath !== null && projectPath !== undefined && (typeof projectPath !== 'string' || !projectPath.trim())) {
+    throw new VisualParityInputError('invalid_flag', 'Flag --project must be a non-empty path');
+  }
+
+  const resolvedProject = projectPath ? path.resolve(cwd, projectPath) : cwd;
+  const hooksConfig = loadHooksConfig(resolvedProject, { readFile });
 
   const resolvedMock = path.resolve(cwd, mockPath);
   const resolvedLive = path.resolve(cwd, livePath);
@@ -155,20 +235,21 @@ export function runVisualParityCheck({
 
   let resolvedScreenId = screenId ?? contract?.screenId ?? contract?.id ?? null;
   let effectiveContract = contract;
+  let registryEntry = null;
   const combinedMasks = [];
 
   if (registryPath) {
     const registry = readJsonFile(path.resolve(cwd, registryPath), 'registry', readFile);
-    const entry = resolveRegistryEntry(registry, screenId);
-    if (!entry) {
+    registryEntry = resolveRegistryEntry(registry, screenId);
+    if (!registryEntry) {
       throw new VisualParityInputError('screen_not_found', `Screen "${screenId}" was not found in registry "${registryPath}"`);
     }
-    resolvedScreenId = entry.screenId ?? entry.id ?? screenId;
-    if (!effectiveContract && entry.viewport?.width && entry.viewport?.height) {
-      effectiveContract = { viewport: entry.viewport };
+    resolvedScreenId = registryEntry.screenId ?? registryEntry.id ?? screenId;
+    if (!effectiveContract && registryEntry.viewport?.width && registryEntry.viewport?.height) {
+      effectiveContract = { viewport: registryEntry.viewport };
     }
-    if (Array.isArray(entry.masks)) combinedMasks.push(...entry.masks);
-    else if (Array.isArray(entry.roiMasks)) combinedMasks.push(...entry.roiMasks);
+    if (Array.isArray(registryEntry.masks)) combinedMasks.push(...registryEntry.masks);
+    else if (Array.isArray(registryEntry.roiMasks)) combinedMasks.push(...registryEntry.roiMasks);
   }
 
   if (masksPath) {
@@ -176,13 +257,29 @@ export function runVisualParityCheck({
     combinedMasks.push(...extractMaskList(masksJson));
   }
 
+  const resolvedSurface = resolveSurface({ explicitSurface: surface, registryEntry, contract });
+  const effectiveThresholds = resolveEffectiveThresholds({
+    hooksConfig,
+    surface: resolvedSurface,
+    registryEntry,
+    cliOverrides: {
+      deltaEThreshold,
+      maxMeanDeltaE,
+      maxMismatchFraction,
+      maxAlignDeltaDp,
+      aspectTolerance,
+      verticalOffsetSearchPx,
+    },
+  });
+
   const comparison = compareImages(mockImg, liveImg, {
     masks: combinedMasks,
-    deltaEThreshold,
-    maxMeanDeltaE,
-    maxMismatchFraction,
-    maxAllowedDeltaDp: maxAlignDeltaDp,
-    aspectTolerance,
+    deltaEThreshold: effectiveThresholds.deltaEThreshold,
+    maxMeanDeltaE: effectiveThresholds.maxMeanDeltaE,
+    maxMismatchFraction: effectiveThresholds.maxMismatchFraction,
+    maxAllowedDeltaDp: effectiveThresholds.maxAlignDeltaDp,
+    aspectTolerance: effectiveThresholds.aspectTolerance,
+    verticalOffsetSearchPx: effectiveThresholds.verticalOffsetSearchPx,
     contract: effectiveContract,
     liveBoxes,
   });
@@ -196,12 +293,15 @@ export function runVisualParityCheck({
     ok: comparison.ok,
     verdict: comparison.verdict,
     screenId: resolvedScreenId,
+    surface: resolvedSurface,
     mockPath: resolvedMock,
     livePath: resolvedLive,
     compositePath: resolvedOut,
     viewport: comparison.viewport,
     liveSize: comparison.liveSize,
     scaleFactor: comparison.scaleFactor,
+    appliedVerticalOffsetPx: comparison.appliedVerticalOffsetPx,
+    thresholds: effectiveThresholds,
     masks: comparison.masks,
     color: comparison.color,
     alignment: comparison.alignment,
@@ -240,6 +340,8 @@ export function main(
         mock: { type: 'string' },
         live: { type: 'string' },
         out: { type: 'string' },
+        project: { type: 'string' },
+        surface: { type: 'string' },
         report: { type: 'string' },
         contract: { type: 'string' },
         masks: { type: 'string' },
@@ -251,6 +353,7 @@ export function main(
         'max-mismatch-fraction': { type: 'string' },
         'max-align-delta-dp': { type: 'string' },
         'aspect-tolerance': { type: 'string' },
+        'vertical-offset-search-px': { type: 'string' },
         help: { type: 'boolean', default: false },
       },
     }));
@@ -269,17 +372,20 @@ export function main(
       mockPath: values.mock,
       livePath: values.live,
       outPath: values.out,
+      projectPath: values.project ?? null,
+      surface: values.surface ?? null,
       reportPath: values.report ?? null,
       contractPath: values.contract ?? null,
       masksPath: values.masks ?? null,
       registryPath: values.registry ?? null,
       screenId: values.screen ?? null,
       liveBoxesPath: values['live-boxes'] ?? null,
-      deltaEThreshold: parseNonNegativeNumber(values['delta-e-threshold'], '--delta-e-threshold', DEFAULT_THRESHOLDS.deltaEThreshold),
-      maxMeanDeltaE: parseNonNegativeNumber(values['max-mean-delta-e'], '--max-mean-delta-e', DEFAULT_THRESHOLDS.maxMeanDeltaE),
-      maxMismatchFraction: parseNonNegativeNumber(values['max-mismatch-fraction'], '--max-mismatch-fraction', DEFAULT_THRESHOLDS.maxMismatchFraction),
-      maxAlignDeltaDp: parseNonNegativeNumber(values['max-align-delta-dp'], '--max-align-delta-dp', DEFAULT_THRESHOLDS.maxAlignDeltaDp),
-      aspectTolerance: parseNonNegativeNumber(values['aspect-tolerance'], '--aspect-tolerance', DEFAULT_THRESHOLDS.aspectTolerance),
+      deltaEThreshold: parseNonNegativeNumber(values['delta-e-threshold'], '--delta-e-threshold'),
+      maxMeanDeltaE: parseNonNegativeNumber(values['max-mean-delta-e'], '--max-mean-delta-e'),
+      maxMismatchFraction: parseNonNegativeNumber(values['max-mismatch-fraction'], '--max-mismatch-fraction'),
+      maxAlignDeltaDp: parseNonNegativeNumber(values['max-align-delta-dp'], '--max-align-delta-dp'),
+      aspectTolerance: parseNonNegativeNumber(values['aspect-tolerance'], '--aspect-tolerance'),
+      verticalOffsetSearchPx: parseNonNegativeInteger(values['vertical-offset-search-px'], '--vertical-offset-search-px'),
       cwd,
       readFile,
       writeFile,

@@ -7,7 +7,7 @@ import {
 import { defaultRun } from './github-rest.mjs';
 import {
   isVisualParityRequired as _isVisualParityRequired, loadDesignParityConfig as _loadDesignParityConfig,
-  isExistingFile, parseVisualParityConfig, resolveSafeArtifactPath, validateVisualParityReports,
+  isExistingFile, parseNonEmptyStringArray, parseVisualParityConfig, resolveSafeArtifactPath, validateVisualParityReports,
 } from './visual-parity-gate.mjs';
 
 export {
@@ -281,12 +281,20 @@ function validateHookEntry(eventName, entry, index) {
   };
 }
 
-export function loadHooksConfig(projectRoot) {
+export function loadHooksConfig(projectRoot, { exists = null, readFile = null } = {}) {
   const configPath = path.join(projectRoot, '.agents', 'sdlc-hooks.json');
-  if (!existsSync(configPath)) return null;
+  const checkExists = typeof exists === 'function' ? exists : typeof readFile === 'function' ? null : existsSync;
+  if (checkExists && !checkExists(configPath)) return null;
+  let rawText;
+  try {
+    rawText = (readFile ?? readFileSync)(configPath, 'utf8');
+  } catch (error) {
+    if (!checkExists && error?.code === 'ENOENT') return null;
+    throw new HookConfigError('invalid_hooks_config', `Failed to read .agents/sdlc-hooks.json: ${error.message}`);
+  }
   let parsed;
   try {
-    parsed = JSON.parse(readFileSync(configPath, 'utf8'));
+    parsed = JSON.parse(rawText);
   } catch (error) {
     throw new HookConfigError('invalid_hooks_config', `Invalid JSON in .agents/sdlc-hooks.json: ${error.message}`);
   }
@@ -334,16 +342,17 @@ export function loadHooksConfig(projectRoot) {
     }
   }
 
-  let tier2RequiredPaths = [];
-  if (parsed.tier2RequiredPaths !== undefined) {
-    if (!Array.isArray(parsed.tier2RequiredPaths) || parsed.tier2RequiredPaths.some((v) => typeof v !== 'string' || !v.trim())) {
-      throw new HookConfigError('invalid_hooks_config', '.agents/sdlc-hooks.json tier2RequiredPaths must be an array of non-empty strings.');
-    }
-    tier2RequiredPaths = parsed.tier2RequiredPaths.map((v) => v.trim());
+  const tier2RequiredPaths = parseNonEmptyStringArray(parsed, 'tier2RequiredPaths', HookConfigError);
+  const fileBloatIgnorePaths = parseNonEmptyStringArray(parsed, 'fileBloatIgnorePaths', HookConfigError);
+  if (fileBloatIgnorePaths.some((p) => p.startsWith('!') && !p.slice(1).trim())) {
+    throw new HookConfigError('invalid_hooks_config', '.agents/sdlc-hooks.json fileBloatIgnorePaths negation entry must include a non-empty glob pattern.');
+  }
+  if (fileBloatIgnorePaths.length > 0 && !fileBloatIgnorePaths.some((p) => !p.startsWith('!'))) {
+    throw new HookConfigError('invalid_hooks_config', '.agents/sdlc-hooks.json fileBloatIgnorePaths must include at least one positive glob pattern.');
   }
 
-  const { requireVisualParity, visualParityRequiredPaths } = parseVisualParityConfig(parsed, HookConfigError);
-  return { schemaVersion: parsed.schemaVersion ?? 1, builtins, tier2RequiredPaths, requireVisualParity, visualParityRequiredPaths, hooks: normalizedHooks };
+  const { requireVisualParity, visualParityRequiredPaths, visualParity } = parseVisualParityConfig(parsed, HookConfigError);
+  return { schemaVersion: parsed.schemaVersion ?? 1, builtins, tier2RequiredPaths, fileBloatIgnorePaths, requireVisualParity, visualParityRequiredPaths, visualParity, hooks: normalizedHooks };
 }
 
 export const loadDesignParityConfig = (projectRoot) => _loadDesignParityConfig(projectRoot, HookConfigError);
