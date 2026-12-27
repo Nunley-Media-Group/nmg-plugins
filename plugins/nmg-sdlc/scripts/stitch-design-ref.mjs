@@ -87,6 +87,7 @@ function buildAuthFallbackResult({ status, reason, warning, remediation, parsed,
  */
 export function resolveStitchDesignReference({
   issueBody,
+  issueNumber = null,
   projectRoot = '.',
   outDir = null,
   parseOnly = false,
@@ -190,7 +191,13 @@ export function resolveStitchDesignReference({
     };
   }
 
-  const ctx = { run, env, cwd: resolvedRoot, timeoutMs };
+  const ctx = {
+    run,
+    env,
+    cwd: resolvedRoot,
+    timeoutMs,
+    issueNumber: Number.isSafeInteger(issueNumber) && issueNumber > 0 ? issueNumber : null,
+  };
   const fetchedProjects = [];
   const warnings = [];
 
@@ -384,13 +391,15 @@ export function runCli(
     : null;
 
   let issueBody = '';
+  let issueNumber = null;
   if (hasIssue) {
     if (!/^[1-9]\d*$/.test(String(values.issue))) {
       stderr.write(`Argument error: --issue must be a positive integer.\n${usage()}`);
       return 2;
     }
+    issueNumber = Number(values.issue);
     try {
-      issueBody = fetchIssueBodyFromGitHub(projectRoot, Number(values.issue), run);
+      issueBody = fetchIssueBodyFromGitHub(projectRoot, issueNumber, run);
     } catch (error) {
       stdout.write(
         `${JSON.stringify({ ok: false, status: 'issue_fetch_failed', message: String(error.message ?? error) }, null, 2)}\n`,
@@ -403,6 +412,7 @@ export function runCli(
 
   const result = resolveStitchDesignReference({
     issueBody,
+    issueNumber,
     projectRoot,
     outDir: resolvedOutDir,
     parseOnly: values['parse-only'],

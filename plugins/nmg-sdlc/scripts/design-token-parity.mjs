@@ -12,11 +12,12 @@ import {
   extractNodesArray,
   loadConfigFile,
   parseCsvList,
+  parseFutureNodesInput,
 } from './lib/design-parity-checks.mjs';
 import { scanRawHexColors } from './lib/font-parity.mjs';
-import { isCliEntry } from './lib/github-rest.mjs';
+import { defaultRun, fetchOpenIssues, isCliEntry, resolveRepository } from './lib/github-rest.mjs';
 import { auditStitchHygiene, normalizeHexColor } from './lib/stitch-contract.mjs';
-import { normalizeRelativePosix } from './lib/stitch-parser.mjs';
+import { collectIssueStitchNodeIds, isValidStitchId, normalizeRelativePosix } from './lib/stitch-parser.mjs';
 
 /**
  * Run design-token, font-manifest, copy, registry/contract, and optional Stitch Canvas hygiene checks.
@@ -73,6 +74,8 @@ export function runDesignTokenParity(options = {}) {
   }
 
   if (options.checkStitchHygiene) {
+    const run = options.run ?? defaultRun;
+    const env = options.env ?? process.env;
     const hygieneNodesPath = path.resolve(options.cwd ?? process.cwd(), options.checkStitchHygiene);
     let nodesData;
     try {
@@ -88,7 +91,73 @@ export function runDesignTokenParity(options = {}) {
         summary: { violations: 1, warnings: 0 },
       };
     }
-    const hygiene = auditStitchHygiene({ nodes: nodesData, registry: loadedRegistry });
+
+    const futureIdSet = new Set();
+    try {
+      for (const id of parseFutureNodesInput(options.futureNodes, options.cwd ?? process.cwd())) {
+        futureIdSet.add(id);
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        exitCode: 2,
+        status: 'input_error',
+        mode: 'stitch_hygiene',
+        violations: [{ code: 'invalid_future_nodes', message: `Failed to parse --future-nodes: ${error.message}` }],
+        warnings: [],
+        summary: { violations: 1, warnings: 0 },
+      };
+    }
+
+    if (options.stitchProject !== undefined && options.stitchProject !== null && !isValidStitchId(options.stitchProject)) {
+      return {
+        ok: false,
+        exitCode: 2,
+        status: 'input_error',
+        mode: 'stitch_hygiene',
+        violations: [{ code: 'invalid_stitch_project', message: `Invalid --stitch-project ID: "${options.stitchProject}".` }],
+        warnings: [],
+        summary: { violations: 1, warnings: 0 },
+      };
+    }
+
+    if (options.openIssuesFromGitHub) {
+      const repo = resolveRepository(projectRoot, run, { env });
+      if (!repo) {
+        return {
+          ok: false,
+          exitCode: 2,
+          status: 'input_error',
+          mode: 'stitch_hygiene',
+          violations: [{ code: 'open_issues_fetch_failed', message: `Could not resolve GitHub origin repository from ${projectRoot}.` }],
+          warnings: [],
+          summary: { violations: 1, warnings: 0 },
+        };
+      }
+      try {
+        const openIssues = fetchOpenIssues({ cwd: projectRoot, repository: repo.fullName, run });
+        const { nodeIds } = collectIssueStitchNodeIds(openIssues, {
+          projectId: options.stitchProject ?? null,
+        });
+        for (const id of nodeIds) futureIdSet.add(id);
+      } catch (error) {
+        return {
+          ok: false,
+          exitCode: 2,
+          status: 'input_error',
+          mode: 'stitch_hygiene',
+          violations: [{ code: 'open_issues_fetch_failed', message: `Failed to fetch open GitHub issues: ${error.message}` }],
+          warnings: [],
+          summary: { violations: 1, warnings: 0 },
+        };
+      }
+    }
+
+    const hygiene = auditStitchHygiene({
+      nodes: nodesData,
+      registry: loadedRegistry,
+      futureNodeIds: [...futureIdSet].sort(),
+    });
     const allViolations = [...violations, ...hygiene.violations];
     const allWarnings = [...warnings, ...hygiene.warnings];
     const byCode = {};
@@ -208,11 +277,16 @@ function usage() {
     '  design-token-parity.mjs [--project <dir>] [--design-md <file>] [--token-files <csv>]\n' +
     '    [--scan-dirs <csv>] [--allow-hex-files <csv>] [--font-manifest <file>]\n' +
     '    [--registry <file>] [--contracts-dir <dir>] [--forbidden-colors <csv>]\n' +
-    '    [--forbidden-terms <csv>] [--check-stitch-hygiene <nodes-json>] [--strict] [--json]\n'
+    '    [--forbidden-terms <csv>] [--check-stitch-hygiene <nodes-json>]\n' +
+    '    [--future-nodes <json-or-csv>] [--open-issues-from-github] [--stitch-project <id>]\n' +
+    '    [--strict] [--json]\n'
   );
 }
 
-export function runCli(argv, { cwd = process.cwd(), stdout = process.stdout, stderr = process.stderr } = {}) {
+export function runCli(
+  argv,
+  { cwd = process.cwd(), run = defaultRun, env = process.env, stdout = process.stdout, stderr = process.stderr } = {},
+) {
   let values;
   try {
     values = parseArgs({
@@ -229,6 +303,9 @@ export function runCli(argv, { cwd = process.cwd(), stdout = process.stdout, std
         'forbidden-colors': { type: 'string' },
         'forbidden-terms': { type: 'string' },
         'check-stitch-hygiene': { type: 'string' },
+        'future-nodes': { type: 'string' },
+        'open-issues-from-github': { type: 'boolean', default: false },
+        'stitch-project': { type: 'string' },
         strict: { type: 'boolean', default: false },
         json: { type: 'boolean', default: false },
         help: { type: 'boolean', default: false },
@@ -246,6 +323,8 @@ export function runCli(argv, { cwd = process.cwd(), stdout = process.stdout, std
   const result = runDesignTokenParity({
     projectRoot,
     cwd,
+    run,
+    env,
     designMd: values['design-md'],
     tokenFiles: values['token-files'],
     scanDirs: values['scan-dirs'],
@@ -256,6 +335,9 @@ export function runCli(argv, { cwd = process.cwd(), stdout = process.stdout, std
     forbiddenColors: values['forbidden-colors'],
     forbiddenTerms: values['forbidden-terms'],
     checkStitchHygiene: values['check-stitch-hygiene'],
+    futureNodes: values['future-nodes'],
+    openIssuesFromGitHub: values['open-issues-from-github'],
+    stitchProject: values['stitch-project'],
     strict: values.strict || undefined,
   });
 

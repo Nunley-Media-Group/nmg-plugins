@@ -10,6 +10,7 @@ import {
   isCliEntry,
   resolveRepository,
 } from './lib/github-rest.mjs';
+import { collectIssueStitchNodeIds, isValidStitchId } from './lib/stitch-parser.mjs';
 
 export const OVERLAP_CHECK_UNAVAILABLE = 'overlap_check_unavailable';
 export const DEFAULT_LIMIT = 10;
@@ -153,6 +154,8 @@ export function scoreIssueOverlap(issue, queryTerms, queryPhrases = []) {
 export function findOverlappingIssues({
   projectRoot,
   queries = [],
+  stitchNodes = [],
+  stitchProject = null,
   limit = DEFAULT_LIMIT,
   exclude = [],
   excerptLength = DEFAULT_EXCERPT_LENGTH,
@@ -197,10 +200,41 @@ export function findOverlappingIssues({
   ];
 
   const excludedSet = new Set(exclude.map((n) => Number(n)));
+  const requestedStitchNodes = [
+    ...new Set(
+      (Array.isArray(stitchNodes) ? stitchNodes : [stitchNodes])
+        .map((n) => String(n ?? '').trim())
+        .filter(Boolean),
+    ),
+  ].sort();
+  const hasStitchNodeFilter = requestedStitchNodes.length > 0;
+  const stitchNodeIndex = hasStitchNodeFilter
+    ? collectIssueStitchNodeIds(openIssues, {
+      projectId: stitchProject || null,
+      excludeNumbers: [...excludedSet],
+    }).byNodeId
+    : new Map();
+  const matchedStitchByIssue = new Map();
+  const stitchNodeOverlaps = [];
+  if (hasStitchNodeFilter) {
+    for (const nodeId of requestedStitchNodes) {
+      const refs = stitchNodeIndex.get(nodeId) ?? [];
+      if (refs.length === 0) continue;
+      stitchNodeOverlaps.push({ nodeId, issues: refs });
+      for (const ref of refs) {
+        if (!matchedStitchByIssue.has(ref.number)) matchedStitchByIssue.set(ref.number, []);
+        const list = matchedStitchByIssue.get(ref.number);
+        if (!list.includes(nodeId)) list.push(nodeId);
+      }
+    }
+  }
+
   const scored = [];
   for (const issue of openIssues) {
     if (excludedSet.has(issue.number)) continue;
-    const { score, matchedTerms } = scoreIssueOverlap(issue, queryTerms, queryPhrases);
+    const { score: textScore, matchedTerms } = scoreIssueOverlap(issue, queryTerms, queryPhrases);
+    const matchedStitchNodes = matchedStitchByIssue.get(issue.number) ?? [];
+    const score = textScore + matchedStitchNodes.length * 20;
     if (score <= 0) continue;
     scored.push({
       number: issue.number,
@@ -209,6 +243,7 @@ export function findOverlappingIssues({
       milestone: issue.milestone,
       score,
       matchedTerms,
+      ...(matchedStitchNodes.length > 0 ? { matchedStitchNodes: [...matchedStitchNodes].sort() } : {}),
       excerpt: buildExcerpt(issue.body, excerptLength),
     });
   }
@@ -217,13 +252,15 @@ export function findOverlappingIssues({
     (a, b) => b.score - a.score || b.matchedTerms.length - a.matchedTerms.length || a.number - b.number,
   );
   const candidates = scored.slice(0, limit);
+  const hasMatches = candidates.length > 0 || stitchNodeOverlaps.length > 0;
 
   return {
     ok: true,
     repository: repo.fullName,
-    status: candidates.length > 0 ? 'matches_found' : 'no_matches',
+    status: hasMatches ? 'matches_found' : 'no_matches',
     totalOpenIssues: openIssues.length,
     candidates,
+    ...(hasStitchNodeFilter ? { stitchNodeOverlaps } : {}),
   };
 }
 
@@ -252,10 +289,26 @@ function parseExcludeOption(rawValues) {
   return [...excluded].sort((a, b) => a - b);
 }
 
+function parseStitchNodeOption(rawValues) {
+  if (!rawValues || rawValues.length === 0) return [];
+  const nodes = new Set();
+  for (const raw of rawValues) {
+    for (const part of String(raw).split(',')) {
+      const cleaned = part.trim();
+      if (!cleaned) continue;
+      if (!isValidStitchId(cleaned)) {
+        throw new Error(`--stitch-node contains invalid Stitch ID: "${cleaned}"`);
+      }
+      nodes.add(cleaned);
+    }
+  }
+  return [...nodes].sort();
+}
+
 function usage() {
   return (
-    'Usage: find-overlapping-issues.mjs --project <dir> --query <text> [--query <text> ...] ' +
-    `[--limit <1-${MAX_LIMIT}>] [--exclude <issueNumber>]\n`
+    'Usage: find-overlapping-issues.mjs --project <dir> [--query <text> ...] ' +
+    `[--stitch-node <id> ...] [--stitch-project <id>] [--limit <1-${MAX_LIMIT}>] [--exclude <issueNumber>]\n`
   );
 }
 
@@ -270,6 +323,8 @@ export function runCli(
       options: {
         project: { type: 'string' },
         query: { type: 'string', multiple: true },
+        'stitch-node': { type: 'string', multiple: true },
+        'stitch-project': { type: 'string' },
         limit: { type: 'string' },
         exclude: { type: 'string', multiple: true },
         help: { type: 'boolean', short: 'h', default: false },
@@ -292,14 +347,14 @@ export function runCli(
   }
 
   const queries = (values.query ?? []).map((q) => q.trim()).filter(Boolean);
-  if (queries.length === 0) {
-    stderr.write(`Argument error: at least one non-empty --query is required\n${usage()}`);
-    return 2;
-  }
-
+  let stitchNodes = [];
   let limit = DEFAULT_LIMIT;
   let exclude = [];
   try {
+    stitchNodes = parseStitchNodeOption(values['stitch-node']);
+    if (values['stitch-project'] !== undefined && !isValidStitchId(values['stitch-project'])) {
+      throw new Error(`--stitch-project contains invalid Stitch ID: "${values['stitch-project']}"`);
+    }
     if (values.limit !== undefined) {
       limit = parsePositiveIntOption(values.limit, '--limit', { max: MAX_LIMIT });
     }
@@ -309,10 +364,17 @@ export function runCli(
     return 2;
   }
 
+  if (queries.length === 0 && stitchNodes.length === 0) {
+    stderr.write(`Argument error: at least one non-empty --query is required (or pass --stitch-node)\n${usage()}`);
+    return 2;
+  }
+
   try {
     const result = findOverlappingIssues({
       projectRoot: values.project,
       queries,
+      stitchNodes,
+      stitchProject: values['stitch-project'] ?? null,
       limit,
       exclude,
       run,

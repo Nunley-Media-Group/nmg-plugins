@@ -10,7 +10,7 @@ import { normalizeRelativePosix } from './stitch-parser.mjs';
 import { DART_COLOR_RE, DESIGN_TOKEN_ALLOW_RE, HEX_LITERAL_RE, parseDesignMd } from './token-hex-scanner.mjs';
 
 const SKIP_DIRS = new Set([
-  '.git', 'node_modules', 'build', 'dist', '.dart_tool', '.worktrees', 'Pods', '.gradle', '__pycache__',
+  '.git', '.baselines', 'node_modules', 'build', 'dist', '.dart_tool', '.worktrees', 'Pods', '.gradle', '__pycache__',
 ]);
 const SCANNABLE_EXTENSIONS = new Set([
   '.dart', '.css', '.scss', '.html', '.htm', '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.swift', '.kt', '.kts',
@@ -30,6 +30,40 @@ export function loadConfigFile(projectRoot) {
     throw new Error('Invalid .stitch/design-parity.json: expected a JSON object.');
   }
   return { config: parsed, configPath };
+}
+
+export function parseFutureNodesInput(raw, cwd = process.cwd()) {
+  if (!raw) return [];
+  if (Array.isArray(raw) || raw instanceof Set) {
+    return [...new Set([...raw].map((s) => String(s ?? '').trim()).filter(Boolean))].sort();
+  }
+  const text = String(raw).trim();
+  if (!text) return [];
+  let sourceText = text;
+  if (!text.startsWith('[') && !text.startsWith('{') && !text.includes('\n')) {
+    const candidate = path.isAbsolute(text) ? text : path.resolve(cwd, text);
+    if (existsSync(candidate) && statSync(candidate).isFile()) {
+      sourceText = readFileSync(candidate, 'utf8').trim();
+    }
+  }
+  if (sourceText.startsWith('[') || sourceText.startsWith('{')) {
+    const parsed = JSON.parse(sourceText);
+    const rawList = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.nodeIds)
+        ? parsed.nodeIds
+        : Array.isArray(parsed?.futureNodeIds)
+          ? parsed.futureNodeIds
+          : Array.isArray(parsed?.items)
+            ? parsed.items
+            : null;
+    if (!rawList) {
+      throw new Error('future-nodes JSON must be an array or an object with nodeIds/futureNodeIds/items array.');
+    }
+    const list = rawList.map((item) => (typeof item === 'string' ? item : item?.id ?? item?.nodeId));
+    return [...new Set(list.map((s) => String(s ?? '').trim()).filter(Boolean))].sort();
+  }
+  return [...new Set(parseCsvList(sourceText))].sort();
 }
 
 export function extractNodesArray(parsed) {

@@ -39,8 +39,10 @@ Resolve scripts relative to this plugin root (`<plugin-root>` = parent of `skill
   to fetch `DESIGN.md`, target screen HTML, and sibling assets into scratch storage outside the
   repo working tree. When extracting structured layout/token contracts or checking repo parity,
   use `stitch-extract-contract.mjs` and `design-token-parity.mjs` (including
-  `--check-stitch-hygiene <nodes-json>` to confirm Stitch Canvas will only ever reflect the
-  current and intended future state with superseded candidate nodes removed). Issues without a Design Reference
+  `--check-stitch-hygiene <nodes-json> --open-issues-from-github` to confirm Stitch Canvas will
+  only ever reflect the current and intended future state — open-issue future nodes are valid and
+  `.baselines/` files are ignored, while superseded candidate nodes and true orphans still fail). Check returned
+  `baselineSource` / `divergedByFutureIssue` provenance when an issue pins an `ETag`. Issues without a Design Reference
   short-circuit immediately (`no_design_ref`).
   If `stitch` CLI is unavailable or unauthenticated (`unavailable` / `unauthenticated`), use any
   committed local `DESIGN.md` fallback and record a non-blocking warning in the PR Verification Summary.
@@ -132,12 +134,17 @@ architectural, resilience, and rollout defects are fixed before running simulato
    parity: run `visual-parity-check.mjs` to produce a passing quantitative report + 3-up composite
    diff PNG (`[Mock | Live | Heatmap + Alignment Guides]`), visually inspect every 3-up composite
    PNG, confirm Canvas hygiene (only current and intended future state; superseded candidate nodes
-   removed via `design-token-parity.mjs --check-stitch-hygiene`), and record explicit visual-parity
-   evidence in the PR `AC → Verification Evidence` table. When parity fails, **never pause to ask
-   whether to update a stale mock**: check `git log` and linked GitHub issue history first to confirm
-   current product intent, then autonomously update stale Stitch mocks (`--etag`), re-extract
-   contracts/PNGs, and re-run `visual-parity-check.mjs` (or fix live code if it regressed); fail
-   closed means fix findings before moving forward rather than halting at a failing Draft PR.
+   removed via `design-token-parity.mjs --check-stitch-hygiene --open-issues-from-github`), and
+   record explicit visual-parity evidence in the PR `AC → Verification Evidence` table. When
+   parity fails, **never pause to ask whether to update a stale mock**: check `git log` and
+   linked GitHub issue history first to confirm current product intent, then run
+   `stitch-baseline.mjs check-writeback --project . --stitch-project <projectId> --issue <N> --node <nodeId> --source-uri <screens/X.html> [--pinned-etag <etag>] [--diverged]`
+   before any live `stitch save file --etag`: if another open issue `#B` owns that node or
+   `divergedByFutureIssue === true`, do **not** overwrite live `screens/X.html` — update only
+   this issue's baseline slot or local `.stitch/contracts/`. Otherwise autonomously update stale
+   Stitch mocks (`--etag`), re-extract contracts/PNGs, and re-run `visual-parity-check.mjs` (or
+   fix live code if it regressed); fail closed means fix findings before moving forward rather
+   than halting at a failing Draft PR.
 4. **Tier 3 (only if requested or pre-release)**: Full multi-platform / full E2E suite.
 5. **Record the `HEAD`-bound Tier 2 stamp**:
    - If `.agents/sdlc-hooks.json` defines applicable blocking `before:verify:tier2` /
@@ -193,6 +200,9 @@ architectural, resilience, and rollout defects are fixed before running simulato
      checks pass.)
    - If `origin/main` advances while open and conflicts in version/CHANGELOG files, merge/rebase `origin/main`, re-run `bump-version.mjs` cleanly, re-stamp `before:pr`, push, and merge.
    - Run `after:merge` hooks if configured (while still inside the delivery worktree).
+   - If the merged issue owned a Stitch off-canvas baseline slot, run
+     `node "<plugin-root>/scripts/stitch-baseline.mjs" clear --project . --stitch-project <projectId> --issue <N>`
+     to mark its slot `cleared` and overwrite the slot file with `<!-- cleared -->`.
    - **Post-merge worktree cleanup**: Once the PR is confirmed merged to the remote default branch, move/target from the primary repository root (`cd <primary-repo-root>` in persistent-cwd shells) and run:
      `node "<plugin-root>/scripts/cleanup-worktree.mjs" --project "<primary-repo-root>" --worktree "<worktree-path>" --pr <N>`
      (primary checkouts no-op cleanly with `primary_worktree`; dirty, locked, unmerged, or unverifiable worktrees are preserved with a warning and manual cleanup command — never force-delete or report a merged PR as failed).

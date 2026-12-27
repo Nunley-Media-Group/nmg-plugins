@@ -33,7 +33,8 @@ Turn a rough need or bug report into implementation-ready GitHub issue(s) so
      cold-start/upgrade constraints.
 3. **Scan open issues for overlaps**:
    - Run `node "<plugin-root>/scripts/find-overlapping-issues.mjs" --project . --query "<topic and key repo/module terms>"`
-     (pass repeatable `--query` flags for synonyms or subsystem names; optional
+     (pass repeatable `--query` flags for synonyms or subsystem names, `--stitch-node <nodeId>`
+     and optional `--stitch-project <id>` when targeting existing Stitch Canvas nodes, and optional
      `--limit <n>` and `--exclude <issueNumber>`). Only open issues are scanned.
    - **Empty / no matches**: If `status === "no_matches"`, continue normally (if
      `totalOpenIssues > 0` and the topic uses domain synonyms, optionally run one
@@ -87,7 +88,10 @@ Turn a rough need or bug report into implementation-ready GitHub issue(s) so
      older candidates/variants), automatically remove all superseded candidate nodes so
      only the decided-upon design remains, reconcile stale mocks contradicting `git log` or
      linked GitHub issue history autonomously (`--etag`), and audit with
-     `design-token-parity.mjs --check-stitch-hygiene <nodes-json>`. If
+     `design-token-parity.mjs --check-stitch-hygiene <nodes-json> --open-issues-from-github`.
+     Before overwriting a shared screen HTML owned by another open issue `#A`, snapshot a bounded
+     copy-on-write off-canvas baseline with `stitch-baseline.mjs snapshot` (creating zero files
+     when non-colliding) and wire `#B blocked-by #A` via `gh-issue-deps.mjs` (or `--wire-deps`). If
      `stitch` CLI is missing, unauthenticated, or fails to mutate Stitch, emit a
      concise non-blocking warning, preserve any user-provided links or local
      `DESIGN.md` fallback, and keep the repo working tree clean.
@@ -106,7 +110,9 @@ Turn a rough need or bug report into implementation-ready GitHub issue(s) so
      code dumps or manual `Depends on` text in issue bodies.
    - **Optional `## Design Reference` (UI/frontend issues only)**: Populate
      `## Design Reference` with the Stitch `projectId`, target screen/node IDs
-     (and state variants/titles), clickable Stitch Canvas URLs resolved via
+     (and state variants/titles), optional pinned `ETag` (`Revision / ETag`) values
+     captured from `stitch get file` / `stitch save file` for race-free verification,
+     clickable Stitch Canvas URLs resolved via
      `stitch url project <id>` / `stitch url node <node-id> --project <id>`
      (never guess URLs), and optional `DESIGN.md` reference. Omit
      `## Design Reference` completely on non-UI issues.

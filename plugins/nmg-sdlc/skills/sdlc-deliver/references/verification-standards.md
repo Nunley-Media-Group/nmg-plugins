@@ -115,12 +115,17 @@ Only applies when the target issue includes a `## Design Reference` section or S
     **only ever reflect the current and intended future state**. Whenever a design selection is made
     (replacing older candidates/variants), **automatically remove all superseded candidate nodes**,
     leaving only the decided-upon design, and audit with
-    `node "<plugin-root>/scripts/design-token-parity.mjs" --check-stitch-hygiene <nodes-json>`.
+    `node "<plugin-root>/scripts/design-token-parity.mjs" --check-stitch-hygiene <nodes-json> --open-issues-from-github`.
+    Before updating a stale mock on live Canvas, run
+    `node "<plugin-root>/scripts/stitch-baseline.mjs" check-writeback` — when another open issue
+    owns the node or `divergedByFutureIssue === true`, update only this issue's baseline slot or
+    local `.stitch/contracts/` instead of overwriting live Canvas.
     When `visual-parity-check.mjs` or contract checks fail, **never pause to ask whether to update
     a stale mock**: inspect `git log` and linked GitHub issue history first to verify current
-    product intent, then autonomously update stale Stitch mocks (`--etag`), re-extract contracts/PNGs,
-    and re-run `visual-parity-check.mjs` (or fix the live code if it regressed). Fail closed means
-    remediate findings before moving forward — never halt at a failing Draft PR.
+    product intent, then autonomously update stale Stitch mocks (`--etag`, when writeback guard
+    allows), re-extract contracts/PNGs, and re-run `visual-parity-check.mjs` (or fix the live code
+    if it regressed). Fail closed means remediate findings before moving forward — never halt at a
+    failing Draft PR.
 - **Quantitative visual-parity check & 3-up composite inspection**:
   - Run `node "<plugin-root>/scripts/visual-parity-check.mjs" --mock <mock.png> --live <live.png> --out <3up.png> --report <report.json>`
     (with optional `--contract`, `--masks`, `--registry`/`--screen`, and `--live-boxes`) and

@@ -39,9 +39,9 @@ GitHub `blocked-by` edges instead).
 - **Stitch Project**: [<Project Title>](https://stitch.google.com/projects/<projectId>) (`<projectId>`)
 - **DESIGN.md**: `DESIGN.md` (Stitch project file and/or committed repo path)
 
-| Node / Screen ID | Title / State Variant | Canvas Link |
-| --- | --- | --- |
-| `<node_id>` | [Screen title, e.g. Initial Load / Collapsed State / Dark Mode] | [Open in Stitch Canvas](https://stitch.google.com/projects/<projectId>?node-id=<node_id>) |
+| Node / Screen ID | Title / State Variant | ETag | Canvas Link |
+| --- | --- | --- | --- |
+| `<node_id>` | [Screen title, e.g. Initial Load / Collapsed State / Dark Mode] | `<optional-etag>` | [Open in Stitch Canvas](https://stitch.google.com/projects/<projectId>?node-id=<node_id>) |
 
 ## Acceptance Criteria
 

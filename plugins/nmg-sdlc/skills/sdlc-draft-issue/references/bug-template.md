@@ -53,9 +53,9 @@ cause in the repo, and keep bodies free of manual dependency lines.
 - **Stitch Project**: [<Project Title>](https://stitch.google.com/projects/<projectId>) (`<projectId>`)
 - **DESIGN.md**: `DESIGN.md` (Stitch project file and/or committed repo path)
 
-| Node / Screen ID | Expected Screen / State | Canvas Link |
-| --- | --- | --- |
-| `<node_id>` | [Expected visual state from Stitch Canvas] | [Open in Stitch Canvas](https://stitch.google.com/projects/<projectId>?node-id=<node_id>) |
+| Node / Screen ID | Expected Screen / State | ETag | Canvas Link |
+| --- | --- | --- | --- |
+| `<node_id>` | [Expected visual state from Stitch Canvas] | `<optional-etag>` | [Open in Stitch Canvas](https://stitch.google.com/projects/<projectId>?node-id=<node_id>) |
 
 ## Acceptance Criteria
 
