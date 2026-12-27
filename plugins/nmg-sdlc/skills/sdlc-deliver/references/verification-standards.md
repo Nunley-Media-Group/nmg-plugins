@@ -105,6 +105,27 @@ Only applies when the target issue includes a `## Design Reference` section or S
     and note the render fallback in the PR evidence.
   - **Classic Stitch screens**: compare live captures against the downloaded PNG screenshot
     (`stitch download screen --html --image --output <scratch>`) and HTML.
+- **Automated contract, token & Canvas hygiene tools**:
+  - Extract deterministic screen contracts via `node "<plugin-root>/scripts/stitch-extract-contract.mjs"`.
+  - Check `DESIGN.md` token, font family/weight, raw hex, registry, and contract parity via
+    `node "<plugin-root>/scripts/design-token-parity.mjs" --project .` (repos with
+    `.stitch/design-parity.json` setting `"enforce": true` run this automatically during
+    `verify:tier1` and `pre-push`).
+  - **Mandatory Stitch Canvas hygiene**: Stitch Canvas must **only ever reflect the current and
+    next state**. Whenever a design selection is made (replacing older candidates/variants),
+    **automatically remove all superseded candidate nodes**, leaving only the decided-upon
+    design, and audit with
+    `node "<plugin-root>/scripts/design-token-parity.mjs" --check-stitch-hygiene <nodes-json>`.
+- **Quantitative visual-parity check & 3-up composite inspection**:
+  - Run `node "<plugin-root>/scripts/visual-parity-check.mjs" --mock <mock.png> --live <live.png> --out <3up.png> --report <report.json>`
+    (with optional `--contract`, `--masks`, `--registry`/`--screen`, and `--live-boxes`) and
+    require a `PASS` JSON report.
+  - Visually inspect every generated **3-up composite diff PNG**
+    (`[Mock | Live | Heatmap + Alignment Guides]`) before recording Tier 2.
+  - On `--record-tier2`, pass `--visual-parity-report <report.json>` (repeatable) and
+    `--visual-parity-inspected`; when `requireVisualParity` or `visualParityRequiredPaths` is
+    configured in `.agents/sdlc-hooks.json`, both `--record-tier2` and `pretool-guard.mjs`
+    merge checks fail closed on missing, failed, uninspected, or deleted composite artifacts.
 - **What to verify**: placement, spacing, contrast, typography/color tokens, expanded/collapsed
   interactive states, and light/dark mode parity. Record concrete visual-parity evidence per AC in
   the PR's `Acceptance Criteria → Verification Evidence` table.

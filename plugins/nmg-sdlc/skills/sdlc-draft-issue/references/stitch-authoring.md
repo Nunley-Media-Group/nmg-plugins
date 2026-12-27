@@ -31,7 +31,16 @@ Default strictly to Canvas workflows when `canvas.present: true` — do **not** 
 - **Keep the repo clean**: Store any temporary downloaded HTML/assets in scratch storage outside the repository working tree (never leave temporary capture files in the repo).
 - **Failure handling**: On `TIMEOUT`, `NETWORK_ERROR`, or auth/API errors during a Stitch mutation, stop retrying blindly (for `TIMEOUT`/`NETWORK_ERROR` on `create message --wait`, poll `stitch get conversation <conversation-id> --project <projectId> --json` and `stitch find messages --conversation <conversation-id> --project <projectId> --json` first so you do not start duplicate turns). If the mutation cannot complete, record a non-blocking warning and continue drafting with any existing links or local `DESIGN.md`.
 
-## 4. Resolve Links & Populate `## Design Reference`
+## 4. Canvas Hygiene (Current & Next State Only)
+
+Stitch Canvas must **only ever reflect the current and next state**:
+
+- Whenever a design selection is made (for example, a chosen candidate or v2 screen replaces older alternatives/variants), **automatically remove all superseded candidate nodes**, leaving only the decided-upon design on the Canvas.
+- Audit the live node list with:
+  `node "<plugin-root>/scripts/design-token-parity.mjs" --check-stitch-hygiene <nodes-json> [--registry .stitch/screen-registry.json]`
+  and resolve any flagged duplicate, untitled, orphaned, or superseded candidate nodes before finalizing the issue reference.
+
+## 5. Resolve Links & Populate `## Design Reference`
 
 Always resolve clickable URLs through the CLI (never construct Canvas URLs by hand):
 

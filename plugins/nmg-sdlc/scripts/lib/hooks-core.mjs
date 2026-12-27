@@ -1,24 +1,18 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-  computeNormalizedDiffHash,
-  computePrDiffFingerprint,
-  getVersionManagedFiles,
-  normalizePosixPath,
-  parseVersioningMirrors,
-  resolveBaseRef,
-  resolveBaseSha,
+  computeNormalizedDiffHash, computePrDiffFingerprint, getVersionManagedFiles,
+  normalizePosixPath, parseVersioningMirrors, resolveBaseRef, resolveBaseSha,
 } from './diff-fingerprint.mjs';
 import { defaultRun } from './github-rest.mjs';
+import {
+  isVisualParityRequired as _isVisualParityRequired, loadDesignParityConfig as _loadDesignParityConfig,
+  isExistingFile, parseVisualParityConfig, resolveSafeArtifactPath, validateVisualParityReports,
+} from './visual-parity-gate.mjs';
 
 export {
-  computeNormalizedDiffHash,
-  computePrDiffFingerprint,
-  getVersionManagedFiles,
-  normalizePosixPath,
-  parseVersioningMirrors,
-  resolveBaseRef,
-  resolveBaseSha,
+  computeNormalizedDiffHash, computePrDiffFingerprint, getVersionManagedFiles, isExistingFile, normalizePosixPath,
+  parseVersioningMirrors, resolveBaseRef, resolveBaseSha, resolveSafeArtifactPath, validateVisualParityReports,
 };
 
 export const TIER2_HOOK_BUCKET_EVENTS = [
@@ -342,25 +336,19 @@ export function loadHooksConfig(projectRoot) {
 
   let tier2RequiredPaths = [];
   if (parsed.tier2RequiredPaths !== undefined) {
-    if (
-      !Array.isArray(parsed.tier2RequiredPaths) ||
-      parsed.tier2RequiredPaths.some((v) => typeof v !== 'string' || !v.trim())
-    ) {
-      throw new HookConfigError(
-        'invalid_hooks_config',
-        '.agents/sdlc-hooks.json tier2RequiredPaths must be an array of non-empty strings.',
-      );
+    if (!Array.isArray(parsed.tier2RequiredPaths) || parsed.tier2RequiredPaths.some((v) => typeof v !== 'string' || !v.trim())) {
+      throw new HookConfigError('invalid_hooks_config', '.agents/sdlc-hooks.json tier2RequiredPaths must be an array of non-empty strings.');
     }
     tier2RequiredPaths = parsed.tier2RequiredPaths.map((v) => v.trim());
   }
 
-  return {
-    schemaVersion: parsed.schemaVersion ?? 1,
-    builtins,
-    tier2RequiredPaths,
-    hooks: normalizedHooks,
-  };
+  const { requireVisualParity, visualParityRequiredPaths } = parseVisualParityConfig(parsed, HookConfigError);
+  return { schemaVersion: parsed.schemaVersion ?? 1, builtins, tier2RequiredPaths, requireVisualParity, visualParityRequiredPaths, hooks: normalizedHooks };
 }
+
+export const loadDesignParityConfig = (projectRoot) => _loadDesignParityConfig(projectRoot, HookConfigError);
+export const isVisualParityRequired = (hooksConfig, changedFiles = [], docsOnly = false) =>
+  _isVisualParityRequired(hooksConfig, changedFiles, docsOnly, matchesAnyPath);
 
 export function resolveGitDir(projectRoot, run = defaultRun) {
   const res = run('git', ['rev-parse', '--git-dir'], { cwd: projectRoot });

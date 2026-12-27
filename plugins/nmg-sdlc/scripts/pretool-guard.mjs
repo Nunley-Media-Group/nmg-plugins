@@ -10,12 +10,15 @@ import {
   hasApplicableBlockingHooks,
   isDocsAndAssetsOnlyDiff,
   isEventStampFresh,
+  isExistingFile,
   isReviewStampValid,
   isTier2StampValid,
+  isVisualParityRequired,
   loadHooksConfig,
   matchesAnyPath,
   readStamp,
   resolveBaseRef,
+  resolveSafeArtifactPath,
   verifyTier2HookStamp,
 } from './lib/hooks-core.mjs';
 import {
@@ -438,6 +441,48 @@ function checkHookStamps({
   return null;
 }
 
+function checkVisualParityForMerge(repoRoot, hooksConfig, stamp, changedFiles, docsOnly) {
+  const vpRequired =
+    isVisualParityRequired(hooksConfig, changedFiles, docsOnly) ||
+    stamp?.tier2?.visualParity?.required === true;
+  if (!vpRequired) return null;
+
+  const vp = stamp?.tier2?.visualParity;
+  if (!vp || !Array.isArray(vp.reports) || vp.reports.length === 0) {
+    return {
+      decision: 'deny',
+      reason:
+        'Cannot merge PR (visual_parity_required): visual parity reports are required but missing from the Tier 2 stamp. Run visual-parity-check.mjs and re-record --record-tier2 --verdict PASS --visual-parity-report <json> --visual-parity-inspected.',
+    };
+  }
+
+  if (vp.inspected !== true) {
+    return {
+      decision: 'deny',
+      reason:
+        'Cannot merge PR (visual_parity_uninspected): 3-up composite diff PNG(s) have not been marked inspected. Inspect every composite PNG and re-record --record-tier2 with --visual-parity-inspected.',
+    };
+  }
+
+  for (const report of vp.reports) {
+    if (!report || report.verdict !== 'PASS' || (report.ok !== undefined && report.ok !== true)) {
+      return {
+        decision: 'deny',
+        reason: `Cannot merge PR (visual_parity_failed): stored visual parity report "${report?.screenId || report?.reportPath || 'unknown'}" has non-PASS verdict "${report?.verdict ?? 'missing'}".`,
+      };
+    }
+    const resolvedComposite = resolveSafeArtifactPath(repoRoot, report.compositePath);
+    if (!resolvedComposite || !isExistingFile(resolvedComposite)) {
+      return {
+        decision: 'deny',
+        reason: `Cannot merge PR (visual_parity_missing_artifact): composite diff PNG "${report?.compositePath ?? 'missing'}" does not exist on disk.`,
+      };
+    }
+  }
+
+  return null;
+}
+
 export function evaluatePreToolUse(payload, { run = defaultRun } = {}) {
   const command = extractCommand(payload).trim();
   if (!command) return { decision: 'allow' };
@@ -593,6 +638,11 @@ export function evaluatePreToolUse(payload, { run = defaultRun } = {}) {
         decision: 'deny',
         reason: `Cannot merge PR: ${tier2HookCheck.message}`,
       };
+    }
+
+    const visualParityDenial = checkVisualParityForMerge(repoRoot, hooksConfig, stamp, changedFiles, docsOnly);
+    if (visualParityDenial) {
+      return visualParityDenial;
     }
   }
 
