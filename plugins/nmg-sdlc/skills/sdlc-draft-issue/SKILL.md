@@ -82,10 +82,11 @@ Turn a rough need or bug report into implementation-ready GitHub issue(s) so
      and proactively generate or update the affected screen(s)/state variants
      in Stitch Canvas using Canvas commands and `--etag` concurrency (never
      default to legacy `stitch generate screen` on Canvas projects). **Canvas hygiene
-     (mandatory)**: Stitch Canvas must only ever reflect the current and next state —
+     (mandatory)**: Stitch Canvas must only ever reflect the current and intended future state —
      whenever a design selection is made (for example, a v2 or chosen candidate replaces
      older candidates/variants), automatically remove all superseded candidate nodes so
-     only the decided-upon design remains, and audit with
+     only the decided-upon design remains, reconcile stale mocks contradicting `git log` or
+     linked GitHub issue history autonomously (`--etag`), and audit with
      `design-token-parity.mjs --check-stitch-hygiene <nodes-json>`. If
      `stitch` CLI is missing, unauthenticated, or fails to mutate Stitch, emit a
      concise non-blocking warning, preserve any user-provided links or local

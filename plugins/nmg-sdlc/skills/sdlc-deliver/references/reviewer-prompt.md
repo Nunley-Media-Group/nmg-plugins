@@ -63,9 +63,11 @@ the universal anti-slop delivery bar below, and the repository's `REVIEW.md` che
     contract, `design-token-parity.mjs` parity check, or committed local fallback) against the
     diff. Report mismatches in layout hierarchy, color/spacing/typography tokens, component
     structure, expanded/collapsed state variants, or light/dark parity as `Important`. Confirm
-    Stitch Canvas hygiene (Canvas must **only ever reflect the current and next state**;
+    Stitch Canvas hygiene (Canvas must **only ever reflect the current and intended future state**;
     superseded candidate nodes must be removed after a design selection, auditable via
-    `design-token-parity.mjs --check-stitch-hygiene`). On UI PRs with `## Design Reference`,
+    `design-token-parity.mjs --check-stitch-hygiene`, and stale mocks contradicting `git log` /
+    linked GitHub issue intent must be updated autonomously (`--etag`) rather than left stale,
+    deferred to the user, or halted at a failing Draft PR). On UI PRs with `## Design Reference`,
     confirm a passing `visual-parity-check.mjs` report, visual inspection of every 3-up
     composite diff PNG (`[Mock | Live | Heatmap + Alignment Guides]`), and
     `--visual-parity-report` + `--visual-parity-inspected` on `--record-tier2`.
