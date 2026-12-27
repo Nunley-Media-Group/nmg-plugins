@@ -1,5 +1,18 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { VALID_SURFACES } from './stitch-contract.mjs';
+
+export const VISUAL_PARITY_THRESHOLD_KEYS = [
+  'deltaEThreshold',
+  'maxMeanDeltaE',
+  'maxMismatchFraction',
+  'maxAlignDeltaDp',
+  'aspectTolerance',
+  'verticalOffsetSearchPx',
+];
+
+const THRESHOLD_KEY_SET = new Set(VISUAL_PARITY_THRESHOLD_KEYS);
+const VISUAL_PARITY_TOP_KEYS = new Set(['default', 'surfaces']);
 
 function makeConfigError(ErrorCtor, reasonCode, message) {
   if (typeof ErrorCtor === 'function' && ErrorCtor !== Error) {
@@ -8,6 +21,67 @@ function makeConfigError(ErrorCtor, reasonCode, message) {
   const err = new Error(message);
   err.reasonCode = reasonCode;
   return err;
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * Parse and trim an optional array of non-empty strings from `.agents/sdlc-hooks.json`.
+ */
+export function parseNonEmptyStringArray(parsed, fieldName, ErrorCtor = Error) {
+  const value = parsed?.[fieldName];
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.some((v) => typeof v !== 'string' || !v.trim())) {
+    throw makeConfigError(
+      ErrorCtor,
+      'invalid_hooks_config',
+      `.agents/sdlc-hooks.json ${fieldName} must be an array of non-empty strings.`,
+    );
+  }
+  return value.map((v) => v.trim());
+}
+
+/**
+ * Validate a visualParity threshold override object fail-closed.
+ */
+export function validateVisualParityThresholds(
+  raw,
+  label,
+  ErrorCtor = Error,
+  reasonCode = 'invalid_hooks_config',
+) {
+  if (!isPlainObject(raw)) {
+    throw makeConfigError(ErrorCtor, reasonCode, `${label} must be a JSON object.`);
+  }
+  const result = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!THRESHOLD_KEY_SET.has(key)) {
+      throw makeConfigError(
+        ErrorCtor,
+        reasonCode,
+        `Unknown visualParity threshold "${key}" in ${label} (allowed: ${VISUAL_PARITY_THRESHOLD_KEYS.join(', ')}).`,
+      );
+    }
+    if (key === 'verticalOffsetSearchPx') {
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+        throw makeConfigError(
+          ErrorCtor,
+          reasonCode,
+          `${label}.${key} must be a non-negative integer.`,
+        );
+      }
+    } else if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+      throw makeConfigError(
+        ErrorCtor,
+        reasonCode,
+        `${label}.${key} must be a finite non-negative number.`,
+      );
+    }
+    result[key] = value;
+  }
+  return result;
 }
 
 export function parseVisualParityConfig(parsed, ErrorCtor = Error) {
@@ -23,22 +97,66 @@ export function parseVisualParityConfig(parsed, ErrorCtor = Error) {
     requireVisualParity = parsed.requireVisualParity;
   }
 
-  let visualParityRequiredPaths = [];
-  if (parsed.visualParityRequiredPaths !== undefined) {
-    if (
-      !Array.isArray(parsed.visualParityRequiredPaths) ||
-      parsed.visualParityRequiredPaths.some((v) => typeof v !== 'string' || !v.trim())
-    ) {
+  const visualParityRequiredPaths = parseNonEmptyStringArray(
+    parsed,
+    'visualParityRequiredPaths',
+    ErrorCtor,
+  );
+
+  let visualParity = null;
+  if (parsed.visualParity !== undefined) {
+    if (!isPlainObject(parsed.visualParity)) {
       throw makeConfigError(
         ErrorCtor,
         'invalid_hooks_config',
-        '.agents/sdlc-hooks.json visualParityRequiredPaths must be an array of non-empty strings.',
+        '.agents/sdlc-hooks.json visualParity must be a JSON object.',
       );
     }
-    visualParityRequiredPaths = parsed.visualParityRequiredPaths.map((v) => v.trim());
+    for (const key of Object.keys(parsed.visualParity)) {
+      if (!VISUAL_PARITY_TOP_KEYS.has(key)) {
+        throw makeConfigError(
+          ErrorCtor,
+          'invalid_hooks_config',
+          `Unknown visualParity key "${key}" in .agents/sdlc-hooks.json (allowed: default, surfaces).`,
+        );
+      }
+    }
+    const defaultThresholds =
+      parsed.visualParity.default !== undefined
+        ? validateVisualParityThresholds(
+            parsed.visualParity.default,
+            '.agents/sdlc-hooks.json visualParity.default',
+            ErrorCtor,
+          )
+        : {};
+    const surfaces = {};
+    if (parsed.visualParity.surfaces !== undefined) {
+      if (!isPlainObject(parsed.visualParity.surfaces)) {
+        throw makeConfigError(
+          ErrorCtor,
+          'invalid_hooks_config',
+          '.agents/sdlc-hooks.json visualParity.surfaces must be a JSON object.',
+        );
+      }
+      for (const [surfaceName, surfaceCfg] of Object.entries(parsed.visualParity.surfaces)) {
+        if (!VALID_SURFACES.has(surfaceName)) {
+          throw makeConfigError(
+            ErrorCtor,
+            'invalid_hooks_config',
+            `Unknown visualParity surface "${surfaceName}" in .agents/sdlc-hooks.json (valid: ${[...VALID_SURFACES].join(', ')}).`,
+          );
+        }
+        surfaces[surfaceName] = validateVisualParityThresholds(
+          surfaceCfg,
+          `.agents/sdlc-hooks.json visualParity.surfaces.${surfaceName}`,
+          ErrorCtor,
+        );
+      }
+    }
+    visualParity = { default: defaultThresholds, surfaces };
   }
 
-  return { requireVisualParity, visualParityRequiredPaths };
+  return { requireVisualParity, visualParityRequiredPaths, visualParity };
 }
 
 export function loadDesignParityConfig(projectRoot, ErrorCtor = Error) {

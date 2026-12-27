@@ -256,6 +256,150 @@ export function compareElementBoxes(contractElements, liveBoxes, { viewport, max
 }
 
 /**
+ * Shift an RGBA image vertically by `dy` pixels using edge-row clamping so
+ * row `y` samples source row `clamp(y + dy, 0, height - 1)`.
+ */
+function buildVerticallyShiftedImage(img, dy) {
+  if (dy === 0) return img;
+  const { width, height, data: src } = img;
+  const rowBytes = width * 4;
+  const data = new Uint8Array(src.length);
+  for (let y = 0; y < height; y += 1) {
+    const srcY = y + dy < 0 ? 0 : y + dy >= height ? height - 1 : y + dy;
+    data.set(src.subarray(srcY * rowBytes, (srcY + 1) * rowBytes), y * rowBytes);
+  }
+  return { width, height, data };
+}
+
+function createDeltaEEvaluator(mockImg, liveImg) {
+  const total = mockImg.width * mockImg.height;
+  const mockRgb = new Float32Array(total * 3);
+  const liveRgb = new Float32Array(total * 3);
+  const mockLab = new Float32Array(total * 3);
+  const liveLab = new Float32Array(total * 3);
+  const mockHasLab = new Uint8Array(total);
+  const liveHasLab = new Uint8Array(total);
+
+  for (let i = 0; i < total; i += 1) {
+    const p = i * 4;
+    const t = i * 3;
+    const [mr, mg, mb] = compositeOverWhite(mockImg.data, p);
+    const [lr, lg, lb] = compositeOverWhite(liveImg.data, p);
+    mockRgb[t] = mr;
+    mockRgb[t + 1] = mg;
+    mockRgb[t + 2] = mb;
+    liveRgb[t] = lr;
+    liveRgb[t + 1] = lg;
+    liveRgb[t + 2] = lb;
+  }
+
+  const getLab = (rgb, lab, has, idx) => {
+    if (!has[idx]) {
+      const t = idx * 3;
+      const converted = rgbToLab(rgb[t], rgb[t + 1], rgb[t + 2]);
+      lab[t] = converted.l;
+      lab[t + 1] = converted.a;
+      lab[t + 2] = converted.b;
+      has[idx] = 1;
+    }
+    const t = idx * 3;
+    return { l: lab[t], a: lab[t + 1], b: lab[t + 2] };
+  };
+
+  return (mockIdx, liveIdx) => {
+    const mt = mockIdx * 3;
+    const lt = liveIdx * 3;
+    if (
+      mockRgb[mt] === liveRgb[lt] &&
+      mockRgb[mt + 1] === liveRgb[lt + 1] &&
+      mockRgb[mt + 2] === liveRgb[lt + 2]
+    ) {
+      return 0;
+    }
+    return deltaE2000(
+      getLab(mockRgb, mockLab, mockHasLab, mockIdx),
+      getLab(liveRgb, liveLab, liveHasLab, liveIdx),
+    );
+  };
+}
+
+function scoreVerticalOffset(width, height, maskBitmap, pixelDeltaE, dy, stride) {
+  let sum = 0;
+  let count = 0;
+  for (let y = 0; y < height; y += stride) {
+    const sy = y + dy < 0 ? 0 : y + dy >= height ? height - 1 : y + dy;
+    const mockRow = y * width;
+    const liveRow = sy * width;
+    for (let x = 0; x < width; x += stride) {
+      const mi = mockRow + x;
+      if (maskBitmap[mi]) continue;
+      sum += pixelDeltaE(mi, liveRow + x);
+      count += 1;
+    }
+  }
+  return { score: count > 0 ? sum / count : 0, count };
+}
+
+function compareOffsetCandidates(a, b) {
+  const qa = Math.round(a.score * 1e9);
+  const qb = Math.round(b.score * 1e9);
+  if (qa !== qb) return qa - qb;
+  const absDiff = Math.abs(a.dy) - Math.abs(b.dy);
+  return absDiff !== 0 ? absDiff : a.dy - b.dy;
+}
+
+/**
+ * Search integer vertical shifts `dy ∈ [-maxShift, +maxShift]` minimizing
+ * unmasked mean CIEDE2000 ΔE using a fast subsampled pass followed by exact
+ * full-resolution refinement around top candidates (and `dy = 0`).
+ */
+function findBestVerticalOffset(mockImg, resizedLive, maskBitmap, maxShift) {
+  const { width, height } = mockImg;
+  const totalPixels = width * height;
+  const effectiveMaxShift = Math.min(maxShift, height - 1);
+  if (effectiveMaxShift <= 0 || width === 0 || height <= 1) return 0;
+
+  let unmaskedCount = 0;
+  for (let i = 0; i < totalPixels; i += 1) {
+    if (!maskBitmap[i]) unmaskedCount += 1;
+  }
+  if (unmaskedCount === 0) return 0;
+
+  const pixelDeltaE = createDeltaEEvaluator(mockImg, resizedLive);
+  let stride = totalPixels <= 25_000 ? 1 : Math.max(2, Math.floor(Math.sqrt(totalPixels / 6_000)));
+  let coarse = [];
+  for (let dy = -effectiveMaxShift; dy <= effectiveMaxShift; dy += 1) {
+    coarse.push({ dy, ...scoreVerticalOffset(width, height, maskBitmap, pixelDeltaE, dy, stride) });
+  }
+  if (stride > 1 && coarse.every((entry) => entry.count === 0)) {
+    stride = 1;
+    coarse = [];
+    for (let dy = -effectiveMaxShift; dy <= effectiveMaxShift; dy += 1) {
+      coarse.push({ dy, ...scoreVerticalOffset(width, height, maskBitmap, pixelDeltaE, dy, 1) });
+    }
+  }
+  coarse.sort(compareOffsetCandidates);
+
+  if (stride === 1) {
+    return coarse[0].dy === 0 ? 0 : coarse[0].dy;
+  }
+
+  const refineSet = new Set([0]);
+  for (const entry of coarse.slice(0, 5)) refineSet.add(entry.dy);
+  for (const entry of coarse.slice(0, 3)) {
+    if (entry.dy - 1 >= -effectiveMaxShift) refineSet.add(entry.dy - 1);
+    if (entry.dy + 1 <= effectiveMaxShift) refineSet.add(entry.dy + 1);
+  }
+
+  let best = null;
+  for (const dy of refineSet) {
+    const candidate = { dy, ...scoreVerticalOffset(width, height, maskBitmap, pixelDeltaE, dy, 1) };
+    if (!best || compareOffsetCandidates(candidate, best) < 0) best = candidate;
+  }
+  return best.dy === 0 ? 0 : best.dy;
+}
+
+/**
  * Compare mock and live decoded RGBA images with CIEDE2000, ROI masking, aspect check, and alignment deltas.
  */
 export function compareImages(mockImg, liveImg, options = {}) {
@@ -266,10 +410,18 @@ export function compareImages(mockImg, liveImg, options = {}) {
     maxMismatchFraction = 0.05,
     maxAllowedDeltaDp = 4,
     aspectTolerance = 0.04,
+    verticalOffsetSearchPx = 0,
     contract = null,
     viewport: explicitViewport = null,
     liveBoxes = null,
   } = options;
+
+  if (typeof verticalOffsetSearchPx !== 'number' || !Number.isInteger(verticalOffsetSearchPx) || verticalOffsetSearchPx < 0) {
+    throw new VisualParityInputError(
+      'invalid_flag',
+      `verticalOffsetSearchPx must be a non-negative integer (got "${verticalOffsetSearchPx}")`,
+    );
+  }
 
   const mockAspect = mockImg.width / mockImg.height;
   const liveAspect = liveImg.width / liveImg.height;
@@ -298,19 +450,25 @@ export function compareImages(mockImg, liveImg, options = {}) {
 
   let mockEdgeBox = null;
   let liveEdgeBox = null;
+  let appliedVerticalOffsetPx = 0;
+  let alignedLive = resizedLive;
   if (aspectMismatch) {
     violations.push({
       code: 'aspect_ratio_mismatch',
       message: `Live aspect ratio ${roundNum(liveAspect, 4)} differs from mock ${roundNum(mockAspect, 4)} by ${roundNum(aspectRelDiff * 100, 2)}% (tolerance ${roundNum(aspectTolerance * 100, 2)}%)`,
     });
   } else {
+    if (verticalOffsetSearchPx > 0) {
+      appliedVerticalOffsetPx = findBestVerticalOffset(mockImg, resizedLive, maskBitmap, verticalOffsetSearchPx);
+      alignedLive = buildVerticallyShiftedImage(resizedLive, appliedVerticalOffsetPx);
+    }
     const samples = [];
     let [sum, mismatch] = [0, 0];
     for (let i = 0; i < totalPixels; i += 1) {
       if (maskBitmap[i]) continue;
       const p = i * 4;
       const [mr, mg, mb] = compositeOverWhite(mockImg.data, p);
-      const [lr, lg, lb] = compositeOverWhite(resizedLive.data, p);
+      const [lr, lg, lb] = compositeOverWhite(alignedLive.data, p);
       const dE = mr === lr && mg === lg && mb === lb ? 0 : deltaE2000(rgbToLab(mr, mg, mb), rgbToLab(lr, lg, lb));
       deltaEMap[i] = dE;
       samples.push(dE);
@@ -337,7 +495,7 @@ export function compareImages(mockImg, liveImg, options = {}) {
       });
     }
     mockEdgeBox = computeEdgeBoundingBox(mockImg, maskBitmap);
-    liveEdgeBox = computeEdgeBoundingBox(resizedLive, maskBitmap);
+    liveEdgeBox = computeEdgeBoundingBox(alignedLive, maskBitmap);
   }
 
   const dpPerMockPxX = viewport.width / mockImg.width;
@@ -382,6 +540,7 @@ export function compareImages(mockImg, liveImg, options = {}) {
     liveSize,
     scaleFactor,
     aspectMismatch,
+    appliedVerticalOffsetPx,
     masks: masks.map(({ x, y, width, height, normalized, reason }) => ({ x, y, width, height, normalized, reason })),
     color: {
       meanDeltaE,

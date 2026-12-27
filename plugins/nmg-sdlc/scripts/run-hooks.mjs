@@ -157,6 +157,7 @@ export function runHooks({
         projectRoot: resolvedRoot,
         baseRef,
         builtinsConfig: config?.builtins ?? true,
+        fileBloatIgnorePaths: config?.fileBloatIgnorePaths ?? [],
         run,
       });
       if (hygiene.skipped) {
