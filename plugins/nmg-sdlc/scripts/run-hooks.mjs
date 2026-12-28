@@ -12,6 +12,7 @@ import {
   VALID_HOOK_EVENTS,
   computePrDiffFingerprint,
   defaultHasBinary,
+  fileMatchesPatterns,
   getChangedFiles,
   getDisallowedDirtyFiles,
   getHeadSha,
@@ -33,6 +34,7 @@ import {
   verifyTier2HookStamp,
   writeStamp,
 } from './lib/hooks-core.mjs';
+import { validateTier2ProofForRecord } from './lib/tier2-proof-gate.mjs';
 
 const SCRIPTS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DESIGN_TOKEN_PARITY_EVENTS = new Set(['verify:tier1', 'pre-push']);
@@ -463,6 +465,11 @@ export function recordTier2Stamp({
   visualParityReports = [],
   visualParityInspected = false,
   requireVisualParity = false,
+  allowThresholdOverrideReason = '',
+  motionClip = '',
+  motionClipInspected = false,
+  liveCaptures = [],
+  unscriptedCheck = '',
   baseRef = null,
   run = defaultRun,
   now = () => new Date(),
@@ -530,6 +537,7 @@ export function recordTier2Stamp({
     .filter(Boolean);
 
   let visualParitySummaries = [];
+  let thresholdOverrideReason = null;
   if (visualParityRequired && normalizedVerdict === 'NOT_APPLICABLE') {
     throw new HookConfigError(
       'visual_parity_required',
@@ -539,11 +547,30 @@ export function recordTier2Stamp({
   if (visualParityRequired || (reportPaths.length > 0 && normalizedVerdict === 'PASS')) {
     const vpCheck = validateVisualParityReports(resolvedRoot, reportPaths, {
       inspected: Boolean(visualParityInspected),
+      allowThresholdOverrideReason,
     });
     if (!vpCheck.ok) {
       throw new HookConfigError(vpCheck.reasonCode, vpCheck.message);
     }
     visualParitySummaries = vpCheck.summaries;
+    thresholdOverrideReason = vpCheck.thresholdOverrideReason ?? null;
+  }
+
+  const proofCheck = validateTier2ProofForRecord({
+    projectRoot: resolvedRoot,
+    hooksConfig,
+    changedFiles,
+    docsOnly,
+    verdict: normalizedVerdict,
+    motionClipPath: motionClip,
+    motionClipInspected: Boolean(motionClipInspected),
+    liveCaptures,
+    unscriptedCheck,
+    fileMatchesPatternsFn: fileMatchesPatterns,
+    matchesAnyPathFn: matchesAnyPath,
+  });
+  if (!proofCheck.ok) {
+    throw new HookConfigError(proofCheck.reasonCode, proofCheck.message, proofCheck.details ?? null);
   }
 
   const preservedVersionBump = collectActiveVersionBumpForHead(stamp, head);
@@ -562,8 +589,12 @@ export function recordTier2Stamp({
     visualParity: {
       required: visualParityRequired,
       inspected: Boolean(visualParityInspected),
+      thresholdOverrideReason,
       reports: visualParitySummaries,
     },
+    motionVideo: proofCheck.motionVideo,
+    liveSurfaces: proofCheck.liveSurfaces,
+    unscriptedCheck: proofCheck.unscriptedCheck,
     ...(fingerprint ?? {}),
     ...(preservedVersionBump ? { versionBump: preservedVersionBump } : {}),
   };
@@ -615,7 +646,7 @@ function usage() {
     'Usage:\n' +
     '  run-hooks.mjs --project <dir> --hook <event> [--base <ref>]\n' +
     '  run-hooks.mjs --project <dir> --record-review --verdict <PASS|CHANGES_REQUIRED> [--notes "<text>"] [--base <ref>]\n' +
-    '  run-hooks.mjs --project <dir> --record-tier2 --verdict <PASS|NOT_APPLICABLE> --evidence "<text>" [--visual-parity-report <json>]... [--visual-parity-inspected] [--require-visual-parity] [--base <ref>]\n' +
+    '  run-hooks.mjs --project <dir> --record-tier2 --verdict <PASS|NOT_APPLICABLE> --evidence "<text>" [--visual-parity-report <json>]... [--visual-parity-inspected] [--require-visual-parity] [--allow-threshold-override-reason "<reason>"] [--motion-clip <video>] [--motion-clip-inspected] [--live-capture <surface>=<path>]... [--unscripted-check "<summary>"] [--base <ref>]\n' +
     '  run-hooks.mjs --project <dir> --status [--base <ref>]\n'
   );
 }
@@ -648,6 +679,11 @@ export function runCli(
         'visual-parity-report': { type: 'string', multiple: true, default: [] },
         'visual-parity-inspected': { type: 'boolean', default: false },
         'require-visual-parity': { type: 'boolean', default: false },
+        'allow-threshold-override-reason': { type: 'string', default: '' },
+        'motion-clip': { type: 'string', default: '' },
+        'motion-clip-inspected': { type: 'boolean', default: false },
+        'live-capture': { type: 'string', multiple: true, default: [] },
+        'unscripted-check': { type: 'string', default: '' },
         status: { type: 'boolean', default: false },
         help: { type: 'boolean', default: false },
       },
@@ -703,6 +739,11 @@ export function runCli(
         visualParityReports: values['visual-parity-report'],
         visualParityInspected: values['visual-parity-inspected'],
         requireVisualParity: values['require-visual-parity'],
+        allowThresholdOverrideReason: values['allow-threshold-override-reason'],
+        motionClip: values['motion-clip'],
+        motionClipInspected: values['motion-clip-inspected'],
+        liveCaptures: values['live-capture'],
+        unscriptedCheck: values['unscripted-check'],
         baseRef: values.base ?? null,
         run,
         now,

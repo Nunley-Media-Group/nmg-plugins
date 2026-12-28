@@ -99,10 +99,12 @@ function resolveSurface({ explicitSurface, registryEntry, contract }) {
 }
 
 function resolveEffectiveThresholds({ hooksConfig, surface, registryEntry, cliOverrides }) {
-  const effective = { ...DEFAULT_THRESHOLDS };
+  const configured = { ...DEFAULT_THRESHOLDS };
   const vpConfig = hooksConfig?.visualParity;
-  if (vpConfig?.default) Object.assign(effective, vpConfig.default);
-  if (surface && vpConfig?.surfaces?.[surface]) Object.assign(effective, vpConfig.surfaces[surface]);
+  if (vpConfig?.default) Object.assign(configured, vpConfig.default);
+  if (surface && vpConfig?.surfaces?.[surface]) Object.assign(configured, vpConfig.surfaces[surface]);
+
+  const effective = { ...configured };
   if (registryEntry?.thresholds !== undefined) {
     const label = `registry screen "${registryEntry.screenId ?? registryEntry.id ?? ''}" thresholds`;
     Object.assign(
@@ -114,13 +116,24 @@ function resolveEffectiveThresholds({ hooksConfig, surface, registryEntry, cliOv
   for (const [key, value] of Object.entries(cliOverrides)) {
     if (value !== undefined) cleanCli[key] = value;
   }
-  if (Object.keys(cleanCli).length > 0) {
-    Object.assign(
-      effective,
-      validateVisualParityThresholds(cleanCli, 'CLI threshold overrides', VisualParityInputError, 'invalid_flag'),
-    );
+  const validatedCli =
+    Object.keys(cleanCli).length > 0
+      ? validateVisualParityThresholds(cleanCli, 'CLI threshold overrides', VisualParityInputError, 'invalid_flag')
+      : {};
+  Object.assign(effective, validatedCli);
+
+  const thresholdOverrides = {};
+  for (const [key, used] of Object.entries(validatedCli)) {
+    if (used > configured[key]) {
+      thresholdOverrides[key] = { configured: configured[key], used };
+    }
   }
-  return effective;
+
+  return {
+    effectiveThresholds: effective,
+    thresholdRelaxed: Object.keys(thresholdOverrides).length > 0,
+    thresholdOverrides,
+  };
 }
 
 function readJsonFile(filePath, label, readFile) {
@@ -258,7 +271,7 @@ export function runVisualParityCheck({
   }
 
   const resolvedSurface = resolveSurface({ explicitSurface: surface, registryEntry, contract });
-  const effectiveThresholds = resolveEffectiveThresholds({
+  const { effectiveThresholds, thresholdRelaxed, thresholdOverrides } = resolveEffectiveThresholds({
     hooksConfig,
     surface: resolvedSurface,
     registryEntry,
@@ -302,6 +315,8 @@ export function runVisualParityCheck({
     scaleFactor: comparison.scaleFactor,
     appliedVerticalOffsetPx: comparison.appliedVerticalOffsetPx,
     thresholds: effectiveThresholds,
+    thresholdRelaxed,
+    thresholdOverrides,
     masks: comparison.masks,
     color: comparison.color,
     alignment: comparison.alignment,

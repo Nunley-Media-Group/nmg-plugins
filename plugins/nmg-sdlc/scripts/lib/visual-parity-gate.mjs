@@ -215,10 +215,16 @@ export function isExistingFile(filePath) {
   }
 }
 
-export function validateVisualParityReports(projectRoot, reportPaths = [], { inspected = false } = {}) {
+export function validateVisualParityReports(
+  projectRoot,
+  reportPaths = [],
+  { inspected = false, allowThresholdOverrideReason = '' } = {},
+) {
   const normalizedPaths = (Array.isArray(reportPaths) ? reportPaths : [reportPaths])
     .map((p) => String(p ?? '').trim())
     .filter(Boolean);
+  const trimmedOverrideReason =
+    typeof allowThresholdOverrideReason === 'string' ? allowThresholdOverrideReason.trim() : '';
 
   if (normalizedPaths.length === 0) {
     return {
@@ -306,6 +312,21 @@ export function validateVisualParityReports(projectRoot, reportPaths = [], { ins
       };
     }
 
+    const overridesObj = isPlainObject(parsed.thresholdOverrides) ? parsed.thresholdOverrides : {};
+    const isRelaxed = parsed.thresholdRelaxed === true || Object.keys(overridesObj).length > 0;
+    if (isRelaxed && !trimmedOverrideReason) {
+      const label = typeof parsed.screenId === 'string' && parsed.screenId ? ` (${parsed.screenId})` : '';
+      const details = Object.entries(overridesObj)
+        .map(([k, v]) => (isPlainObject(v) ? `${k}: ${v.configured} -> ${v.used}` : k))
+        .join(', ');
+      return {
+        ok: false,
+        reasonCode: 'visual_parity_threshold_relaxed',
+        message: `Visual parity report "${rawReportPath}"${label} used relaxed CLI thresholds${details ? ` (${details})` : ''}. Re-run within configured thresholds or pass --allow-threshold-override-reason "<reason>".`,
+        summaries,
+      };
+    }
+
     summaries.push({
       reportPath: resolvedReportPath,
       screenId: typeof parsed.screenId === 'string' ? parsed.screenId : null,
@@ -314,6 +335,8 @@ export function validateVisualParityReports(projectRoot, reportPaths = [], { ins
       compositePath: resolvedComposite,
       meanDeltaE: parsed.color?.meanDeltaE ?? null,
       mismatchFraction: parsed.color?.mismatchFraction ?? null,
+      thresholdRelaxed: isRelaxed,
+      thresholdOverrides: overridesObj,
     });
   }
 
@@ -332,5 +355,6 @@ export function validateVisualParityReports(projectRoot, reportPaths = [], { ins
     reasonCode: null,
     message: null,
     summaries,
+    thresholdOverrideReason: trimmedOverrideReason || null,
   };
 }

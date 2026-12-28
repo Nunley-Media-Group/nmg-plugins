@@ -10,7 +10,7 @@
       "name": "nmg-sdlc",
       "displayName": "NMG SDLC",
       "description": "Harness-agnostic freeflow software delivery: well-defined GitHub issues, tiered runtime verification, inspected visual/log evidence, fresh-context review, and label-driven versioning.",
-      "version": "6.15.0",
+      "version": "6.16.0",
       "category": "productivity",
       "keywords": [
         "sdlc",
@@ -28,7 +28,7 @@
       "upstream": {
         "url": "https://github.com/Nunley-Media-Group/nmg-sdlc.git",
         "ref": "main",
-        "sha": "6ade6aafedc2a01b5ac2799bea5eee80c752f298"
+        "sha": "f9650d6cc066dcb6b4bd8c5e2e7b2940f5aa6e8a"
       },
       "include": [
         "VERSION",

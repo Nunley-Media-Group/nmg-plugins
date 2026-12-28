@@ -9,6 +9,7 @@ import {
   isVisualParityRequired as _isVisualParityRequired, loadDesignParityConfig as _loadDesignParityConfig,
   isExistingFile, parseNonEmptyStringArray, parseVisualParityConfig, resolveSafeArtifactPath, validateVisualParityReports,
 } from './visual-parity-gate.mjs';
+import { parseTier2ProofConfig } from './tier2-proof-gate.mjs';
 
 export {
   computeNormalizedDiffHash, computePrDiffFingerprint, getVersionManagedFiles, isExistingFile, normalizePosixPath,
@@ -352,7 +353,8 @@ export function loadHooksConfig(projectRoot, { exists = null, readFile = null } 
   }
 
   const { requireVisualParity, visualParityRequiredPaths, visualParity } = parseVisualParityConfig(parsed, HookConfigError);
-  return { schemaVersion: parsed.schemaVersion ?? 1, builtins, tier2RequiredPaths, fileBloatIgnorePaths, requireVisualParity, visualParityRequiredPaths, visualParity, hooks: normalizedHooks };
+  const { motionVideoRequiredPaths, requiredLiveSurfaces, requireUnscriptedCheck } = parseTier2ProofConfig(parsed, HookConfigError);
+  return { schemaVersion: parsed.schemaVersion ?? 1, builtins, tier2RequiredPaths, fileBloatIgnorePaths, requireVisualParity, visualParityRequiredPaths, visualParity, motionVideoRequiredPaths, requiredLiveSurfaces, requireUnscriptedCheck, hooks: normalizedHooks };
 }
 
 export const loadDesignParityConfig = (projectRoot) => _loadDesignParityConfig(projectRoot, HookConfigError);
