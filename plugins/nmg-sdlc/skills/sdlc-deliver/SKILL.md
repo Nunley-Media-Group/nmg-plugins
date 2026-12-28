@@ -160,8 +160,29 @@ architectural, resilience, and rollout defects are fixed before running simulato
      diff PNG; or `--verdict NOT_APPLICABLE --evidence "<reason>"` for pure refactors/helpers with
      no runtime boundary — blocked with `tier2_not_applicable_disallowed` when any changed file
      matches `tier2RequiredPaths`, and blocked with `visual_parity_required` /
-     `visual_parity_uninspected` / `visual_parity_failed` / `visual_parity_missing_artifact` when
-     visual parity gates fail). Empty or missing `--evidence` fails closed.
+     `visual_parity_uninspected` / `visual_parity_failed` / `visual_parity_missing_artifact` /
+     `visual_parity_threshold_relaxed` when visual parity gates fail). Empty or missing `--evidence`
+     fails closed.
+   - **Tier 2 proof guardrails** (enforced deterministically by `--record-tier2` and
+     `pretool-guard.mjs` when configured in `.agents/sdlc-hooks.json`):
+     - **No silent threshold relaxation**: `visual-parity-check.mjs` flags `thresholdRelaxed: true`
+       and `thresholdOverrides` whenever any CLI flag exceeds the configured surface/default
+       threshold budget; `--record-tier2` and merge fail closed with
+       `visual_parity_threshold_relaxed` unless explicitly justified with
+       `--allow-threshold-override-reason "<reason>"` (recorded in the stamp for audit).
+     - **Motion clip proof (`motionVideoRequiredPaths`)**: For map, overlay, camera, or animation
+       changes matching `motionVideoRequiredPaths`, capture and inspect a 5–10s 30fps motion clip
+       (`.mp4`/`.mov`/`.webm`) and pass `--motion-clip <path> --motion-clip-inspected` (otherwise
+       fails closed with `motion_clip_required` / `motion_clip_uninspected`).
+     - **Live surface / head-unit capture (`requiredLiveSurfaces`)**: Whenever changed files match
+       a configured surface (e.g. `android-auto`, `carplay`), capture a live screenshot/video on
+       that real surface and pass repeatable `--live-capture <surface>=<path>` for every triggered
+       surface (otherwise fails closed with `live_surface_capture_required`).
+     - **Unscripted adversarial check (`requireUnscriptedCheck`)**: When `true` and the diff
+       matches `tier2RequiredPaths`, `visualParityRequiredPaths`, `motionVideoRequiredPaths`, or
+       `requiredLiveSurfaces`, perform one unscripted adversarial check per Tier 2 pass and record
+       it via `--unscripted-check "<summary>"` (otherwise fails closed with
+       `unscripted_check_required`).
 6. Run `after:verify:tier2` hooks if configured. If Tier 2 required any code fix, both the
    `review` and `tier2` stamps are invalidated — re-run Tier 1, delta fresh-context review
    (`--record-review --verdict PASS`), Tier 2, and `--record-tier2`.

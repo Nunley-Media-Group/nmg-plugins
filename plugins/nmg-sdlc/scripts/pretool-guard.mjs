@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { defaultRun, isCliEntry } from './lib/github-rest.mjs';
 import {
+  fileMatchesPatterns,
   getChangedFiles,
   getMatchedTier2RequiredPaths,
   getStampPath,
@@ -21,6 +22,7 @@ import {
   resolveSafeArtifactPath,
   verifyTier2HookStamp,
 } from './lib/hooks-core.mjs';
+import { checkTier2ProofForMerge } from './lib/tier2-proof-gate.mjs';
 import {
   splitShellSegments,
   stripLeadingTokenPrefixes,
@@ -445,30 +447,47 @@ function checkVisualParityForMerge(repoRoot, hooksConfig, stamp, changedFiles, d
   const vpRequired =
     isVisualParityRequired(hooksConfig, changedFiles, docsOnly) ||
     stamp?.tier2?.visualParity?.required === true;
-  if (!vpRequired) return null;
-
   const vp = stamp?.tier2?.visualParity;
-  if (!vp || !Array.isArray(vp.reports) || vp.reports.length === 0) {
-    return {
-      decision: 'deny',
-      reason:
-        'Cannot merge PR (visual_parity_required): visual parity reports are required but missing from the Tier 2 stamp. Run visual-parity-check.mjs and re-record --record-tier2 --verdict PASS --visual-parity-report <json> --visual-parity-inspected.',
-    };
+  const storedReports = Array.isArray(vp?.reports) ? vp.reports : [];
+  if (!vpRequired && storedReports.length === 0) return null;
+
+  if (vpRequired) {
+    if (!vp || storedReports.length === 0) {
+      return {
+        decision: 'deny',
+        reason:
+          'Cannot merge PR (visual_parity_required): visual parity reports are required but missing from the Tier 2 stamp. Run visual-parity-check.mjs and re-record --record-tier2 --verdict PASS --visual-parity-report <json> --visual-parity-inspected.',
+      };
+    }
+
+    if (vp.inspected !== true) {
+      return {
+        decision: 'deny',
+        reason:
+          'Cannot merge PR (visual_parity_uninspected): 3-up composite diff PNG(s) have not been marked inspected. Inspect every composite PNG and re-record --record-tier2 with --visual-parity-inspected.',
+      };
+    }
   }
 
-  if (vp.inspected !== true) {
-    return {
-      decision: 'deny',
-      reason:
-        'Cannot merge PR (visual_parity_uninspected): 3-up composite diff PNG(s) have not been marked inspected. Inspect every composite PNG and re-record --record-tier2 with --visual-parity-inspected.',
-    };
-  }
+  const overrideReason =
+    typeof vp?.thresholdOverrideReason === 'string' ? vp.thresholdOverrideReason.trim() : '';
 
-  for (const report of vp.reports) {
+  for (const report of storedReports) {
     if (!report || report.verdict !== 'PASS' || (report.ok !== undefined && report.ok !== true)) {
       return {
         decision: 'deny',
         reason: `Cannot merge PR (visual_parity_failed): stored visual parity report "${report?.screenId || report?.reportPath || 'unknown'}" has non-PASS verdict "${report?.verdict ?? 'missing'}".`,
+      };
+    }
+    const hasOverrides =
+      report.thresholdOverrides &&
+      typeof report.thresholdOverrides === 'object' &&
+      !Array.isArray(report.thresholdOverrides) &&
+      Object.keys(report.thresholdOverrides).length > 0;
+    if ((report.thresholdRelaxed === true || hasOverrides) && !overrideReason) {
+      return {
+        decision: 'deny',
+        reason: `Cannot merge PR (visual_parity_threshold_relaxed): stored visual parity report "${report?.screenId || report?.reportPath || 'unknown'}" relaxed configured thresholds without --allow-threshold-override-reason.`,
       };
     }
     const resolvedComposite = resolveSafeArtifactPath(repoRoot, report.compositePath);
@@ -643,6 +662,21 @@ export function evaluatePreToolUse(payload, { run = defaultRun } = {}) {
     const visualParityDenial = checkVisualParityForMerge(repoRoot, hooksConfig, stamp, changedFiles, docsOnly);
     if (visualParityDenial) {
       return visualParityDenial;
+    }
+
+    if (tier2Validity.verdict === 'PASS') {
+      const proofDenial = checkTier2ProofForMerge({
+        repoRoot,
+        hooksConfig,
+        stamp,
+        changedFiles,
+        docsOnly,
+        fileMatchesPatternsFn: fileMatchesPatterns,
+        matchesAnyPathFn: matchesAnyPath,
+      });
+      if (proofDenial) {
+        return proofDenial;
+      }
     }
   }
 
