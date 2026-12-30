@@ -12,9 +12,9 @@ LOCAL_CONFIG_FILENAME: Final[str] = "nmg-providers.local.json"
 ALLOWED_PROVIDERS: Final[dict[str, tuple[str, ...]]] = {
     "textures": ("nano-banana", "local-mflux", "procedural"),
     "art_2d": ("nano-banana", "local-mflux"),
-    "music": ("lyria", "elevenlabs", "none"),
+    "music": ("elevenlabs", "none"),
     "sfx": ("elevenlabs", "none"),
-    "speech": ("gemini-tts", "elevenlabs", "none"),
+    "speech": ("elevenlabs", "none"),
     "models_3d": ("blender", "meshy"),
 }
 
@@ -36,23 +36,11 @@ ALLOWED_OPTIONS: Final[dict[str, dict[str, tuple[str, ...]]]] = {
     "nano-banana": {
         "mode": ("auto", "antigravity", "gemini-api"),
     },
-    "lyria": {
-        "model": ("lyria-4",),
-    },
-    "gemini-tts": {
-        "model": ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"),
-    },
-}
-
-FREE_STRING_OPTIONS: Final[dict[str, frozenset[str]]] = {
-    "gemini-tts": frozenset({"voice", "style"}),
 }
 
 DEFAULT_OPTIONS: Final[dict[str, dict[str, str]]] = {
     "local-mflux": {"model": "flux2-klein-4b"},
     "nano-banana": {"mode": "auto"},
-    "lyria": {"model": "lyria-4"},
-    "gemini-tts": {"model": "gemini-3.8-flash-tts"},
 }
 
 ALLOWED_TOP_KEYS: Final[frozenset[str]] = frozenset({"version", "defaults", "options"})

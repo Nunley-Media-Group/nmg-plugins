@@ -35,7 +35,7 @@ texture-ai = [
   "mflux>=0.24.0",
   "hf_transfer>=0.1.9",
 ]
-# Optional native Gemini API callers (#340, #341, #342): Prepay-capped Google AI Ultra credits.
+# Optional native Gemini API callers (#340, #341): Prepay-capped Google AI Ultra credits.
 gemini = [
   "google-genai>=1.0.0",
 ]
@@ -93,7 +93,7 @@ ignore_missing_imports = true
 module = ["mflux", "mflux.*", "mlx", "mlx.*"]
 ignore_missing_imports = true
 
-# google-genai comes from the optional gemini extra (#340, #341, #342).
+# google-genai comes from the optional gemini extra (#340, #341).
 [[tool.mypy.overrides]]
 module = ["google", "google.*"]
 ignore_missing_imports = true

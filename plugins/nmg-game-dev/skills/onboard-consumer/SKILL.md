@@ -27,14 +27,12 @@ from the previous engine target to Godot, use `/convert-to-godot`, which runs th
      for each of the six creative roles:
      - `textures`: `nano-banana` | `local-mflux` | `procedural`
      - `art_2d`: `nano-banana` | `local-mflux`
-     - `music`: `lyria` | `elevenlabs` | `none`
+     - `music`: `elevenlabs` | `none`
      - `sfx`: `elevenlabs` | `none`
-     - `speech`: `gemini-tts` | `elevenlabs` | `none`
+     - `speech`: `elevenlabs` | `none`
      - `models_3d`: `blender` | `meshy`
    - Ask for any relevant provider options:
      - When `nano-banana` is chosen: `options.nano-banana.mode` (`auto` | `antigravity` | `gemini-api`).
-     - When `lyria` is chosen: `options.lyria.model` (`lyria-4`).
-     - When `gemini-tts` is chosen: `options.gemini-tts.model` (`gemini-3.8-flash-tts` | `gemini-3.8-flash-lite-tts`), plus optional `voice` and `style` strings.
      - When `local-mflux` is chosen: `options.local-mflux.model` (`flux2-klein-4b` | `z-image-turbo`).
    - Pass the selected object as `--providers '<json>'` to the install command below so it writes
      `nmg-providers.json` (`providers_config: installed`).
@@ -44,8 +42,8 @@ from the previous engine target to Godot, use `/convert-to-godot`, which runs th
      (`providers_config: unchanged`).
    - Developers may also keep personal overrides in git-ignored `nmg-providers.local.json` (added
      to `.gitignore` by onboarding). Never store API keys or billing credentials in either file.
-   - When using native Gemini API providers (`nano-banana` in `gemini-api` mode, `lyria`, or
-     `gemini-tts`), point the developer to the Prepay-capped Google AI Ultra monthly credits setup:
+   - When using `nano-banana` in `gemini-api` mode, point the developer to the Prepay-capped
+     Google AI Ultra monthly credits setup:
      Google AI Studio → Claim monthly Ultra credits → Prepay with Auto-Reload OFF (Paid-Tier
      privacy, no model training, hard stop at `429` with $0 overage). Store `GEMINI_API_KEY` only in
      git-ignored `.env` (never commit keys; never use `GEMINI_API_KEY` for coding-agent LLM chat).
