@@ -6,6 +6,7 @@ Production code calls ``probe()`` for the real host.
 
 from __future__ import annotations
 
+import os
 import platform
 import subprocess
 from collections.abc import Mapping
@@ -46,7 +47,7 @@ class HardwareFacts:
 
 
 def probe() -> HardwareFacts:
-    """Read the real host facts. RAM comes from ``sysctl hw.memsize``; 0 when unavailable."""
+    """Read the real host facts. RAM uses ``sysconf`` on Linux or ``sysctl`` on macOS."""
     return HardwareFacts(
         system=platform.system(),
         machine=platform.machine(),
@@ -55,6 +56,15 @@ def probe() -> HardwareFacts:
 
 
 def _total_ram_gb() -> float:
+    if platform.system() == "Linux":
+        try:
+            page_size = os.sysconf("SC_PAGE_SIZE")
+            phys_pages = os.sysconf("SC_PHYS_PAGES")
+            if page_size > 0 and phys_pages > 0:
+                return (page_size * phys_pages) / 2**30
+        except (OSError, ValueError, AttributeError):
+            pass
+        return 0.0
     try:
         out = subprocess.run(
             ["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, check=True
@@ -150,7 +160,9 @@ def require_available(
             f"{facts.system} {facts.machine}."
         )
         remediation = (
-            "Run texture generation on an Apple Silicon Mac, or use procedural Blender materials."
+            "Use Nano Banana (/generate-texture with nano-banana, import_texture, or "
+            "generate_texture_gemini), procedural Blender materials, or run local mflux "
+            "models on an Apple Silicon Mac."
         )
     else:
         available_gb = facts.total_ram_gb - reserve

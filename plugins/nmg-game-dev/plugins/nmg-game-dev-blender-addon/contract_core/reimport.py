@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -86,7 +87,7 @@ def reimport_check(
 
 
 def entry_script() -> Path:
-    """Return the headless entry script: PLUGIN_ROOT / CLAUDE_PLUGIN_ROOT first, then the add-on's checkout.
+    """Return the headless entry script: PLUGIN_ROOT / CLAUDE_PLUGIN_ROOT first, then checkout.
 
     A copied or zip-installed add-on sits outside a framework checkout, so PLUGIN_ROOT or
     CLAUDE_PLUGIN_ROOT names the framework root that supplies scripts/blender/contract_entry.py.
@@ -104,6 +105,24 @@ def entry_script() -> Path:
         "Set PLUGIN_ROOT or CLAUDE_PLUGIN_ROOT to the framework root that contains "
         "scripts/blender/contract_entry.py, or run the re-import check from a framework checkout.",
     )
+
+
+def _blender_env() -> dict[str, str]:
+    """Return a clean environment for spawning Blender (strips venv overrides on Linux)."""
+    env = dict(os.environ)
+    if sys.platform != "linux":
+        return env
+    for key in ("VIRTUAL_ENV", "PYTHONHOME", "PYTHONPATH"):
+        env.pop(key, None)
+    raw_path = env.get("PATH", "")
+    if raw_path:
+        entries = [
+            entry
+            for entry in raw_path.split(os.pathsep)
+            if entry and not (Path(entry).parent / "pyvenv.cfg").is_file()
+        ]
+        env["PATH"] = os.pathsep.join(entries)
+    return env
 
 
 def run_isolated(
@@ -133,7 +152,13 @@ def run_isolated(
         "--report",
         str(out),
     ]
-    completed = subprocess.run(command, capture_output=True, text=True, check=False)
+    completed = subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_blender_env(),
+    )
     if not out.is_file():
         tail = "\n".join((completed.stderr or completed.stdout).strip().splitlines()[-6:])
         raise ContractError(

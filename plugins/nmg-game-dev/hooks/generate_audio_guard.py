@@ -53,7 +53,9 @@ def state_dir() -> Path:
 
 
 def _matches_tool(tool_name: str, suffix: str) -> bool:
-    return tool_name == suffix or tool_name.endswith(f"__{suffix}") or tool_name.endswith(f"_{suffix}")
+    return (
+        tool_name == suffix or tool_name.endswith(f"__{suffix}") or tool_name.endswith(f"_{suffix}")
+    )
 
 
 def _is_audio_call(tool_name: str, tool_input: dict[str, object]) -> bool:

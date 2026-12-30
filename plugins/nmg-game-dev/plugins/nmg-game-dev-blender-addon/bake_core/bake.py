@@ -182,9 +182,12 @@ def bake_coverage(
     max_ray_distance: float,
     clear: bool,
 ) -> None:
-    """Constant-white EMIT from source's hits onto copy's target, with no margin (#139 coverage).
+    """Constant-white EMIT from source's hits onto copy's target (#139 coverage).
 
-    Texels the copy's rays reached on the source come out white; the rest stay black.
+    Uses a 1-px EXTEND margin so conservative-rasterization UV boundary texels (whose extrapolated
+    ray origins can fall slightly outside sharp mesh edges on Blender 5.3+) match bake_channels,
+    which bakes with margin >= 4. Texels the copy's rays reached come out white; the rest stay
+    black.
     """
     constant = _constant_material()
     target_material = _target_material(target)
@@ -195,7 +198,8 @@ def bake_coverage(
             select_only([source, copy], copy)
             _run_bake(
                 "EMIT",
-                margin=0,
+                margin=1,
+                margin_type="EXTEND",
                 clear=clear,
                 selected=True,
                 cage_extrusion=cage_extrusion,
@@ -303,7 +307,11 @@ def _run_bake(
     cage_extrusion: float,
     max_ray_distance: float,
     normal: bool,
+    margin_type: str | None = None,
 ) -> None:
+    extra = dict(_NORMAL_KWARGS) if normal else {}
+    if margin_type is not None:
+        extra["margin_type"] = margin_type
     try:
         bpy.ops.object.bake(
             type=bake_type,
@@ -315,7 +323,7 @@ def _run_bake(
             use_cage=False,
             cage_extrusion=cage_extrusion,
             max_ray_distance=max_ray_distance,
-            **(_NORMAL_KWARGS if normal else {}),
+            **extra,
         )
     except RuntimeError as error:
         raise BakeError(

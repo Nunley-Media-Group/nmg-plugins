@@ -55,7 +55,7 @@ def install_command(backend_id: str, root: Path) -> str:
 
 
 def project_root(env: Mapping[str, str], cwd: Path) -> Path:
-    """The game project root: ``PROJECT_DIR`` or ``CLAUDE_PROJECT_DIR`` when set, else ``cwd`` (#253)."""
+    """The game project root: ``PROJECT_DIR`` / ``CLAUDE_PROJECT_DIR``, else ``cwd`` (#253)."""
     for var in PROJECT_DIR_ENVS:
         project = env.get(var, "").strip()
         if project:

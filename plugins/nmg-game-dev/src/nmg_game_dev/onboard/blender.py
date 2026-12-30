@@ -8,22 +8,65 @@ correct link is unchanged. A link to somewhere else, or a non-link at that path,
 from __future__ import annotations
 
 import os
+import platform
+import re
 import shutil
+from collections.abc import Mapping
 from pathlib import Path
 
 from nmg_game_dev.onboard.report import REFRESH_REMEDIATION, StepResult
 
 ADDON_LINK_NAME = "nmg_game_dev_blender_addon"
 ADDON_SOURCE_REL = Path("plugins") / "nmg-game-dev-blender-addon"
+DEFAULT_BLENDER_VERSION = "5.2"
+_VERSION_DIR_RE = re.compile(r"^(\d+)\.(\d+)$")
 DEFAULT_EXTENSIONS_DIR = (
     Path.home()
     / "Library"
     / "Application Support"
     / "Blender"
-    / "5.2"
+    / DEFAULT_BLENDER_VERSION
     / "extensions"
     / "user_default"
 )
+
+
+def default_extensions_dir(
+    env: Mapping[str, str] | None = None,
+    *,
+    system: str | None = None,
+    home: Path | None = None,
+) -> Path:
+    """Return the platform default Blender ``extensions/user_default`` directory."""
+    environ = os.environ if env is None else env
+    os_name = platform.system() if system is None else system
+    home_dir = Path.home() if home is None else home
+    if os_name == "Darwin":
+        base = home_dir / "Library" / "Application Support" / "Blender"
+    else:
+        xdg = environ.get("XDG_CONFIG_HOME", "").strip()
+        config_root = Path(xdg).expanduser() if xdg else home_dir / ".config"
+        base = config_root / "blender"
+    version = _latest_blender_version(base)
+    return base / version / "extensions" / "user_default"
+
+
+def _latest_blender_version(base: Path) -> str:
+    found: list[tuple[int, int, str]] = []
+    try:
+        entries = list(base.iterdir())
+    except OSError:
+        return DEFAULT_BLENDER_VERSION
+    for entry in entries:
+        if not entry.is_dir():
+            continue
+        match = _VERSION_DIR_RE.match(entry.name)
+        if match:
+            found.append((int(match.group(1)), int(match.group(2)), entry.name))
+    if not found:
+        return DEFAULT_BLENDER_VERSION
+    found.sort(reverse=True)
+    return found[0][2]
 
 
 def link_addon(framework: Path, extensions_dir: Path, *, refresh: bool) -> StepResult:

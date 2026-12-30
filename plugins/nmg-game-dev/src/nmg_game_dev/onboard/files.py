@@ -31,7 +31,8 @@ def sync_file(src: Path, consumer: Path, rel: str, *, name: str, refresh: bool) 
         raise OnboardError(
             "onboard.framework_incomplete",
             f"Framework file missing: {src}",
-            "Check the plugin install (PLUGIN_ROOT / CLAUDE_PLUGIN_ROOT) or reinstall nmg-game-dev.",
+            "Check the plugin install (PLUGIN_ROOT / CLAUDE_PLUGIN_ROOT) "
+            "or reinstall nmg-game-dev.",
         )
     dst = consumer / rel_path
     if not dst.exists():
@@ -85,7 +86,8 @@ def sync_tree(
         raise OnboardError(
             "onboard.framework_incomplete",
             f"Framework tree is empty: {src}",
-            "Check the plugin install (PLUGIN_ROOT / CLAUDE_PLUGIN_ROOT) or reinstall nmg-game-dev.",
+            "Check the plugin install (PLUGIN_ROOT / CLAUDE_PLUGIN_ROOT) "
+            "or reinstall nmg-game-dev.",
         )
     fresh = not dst_root.exists()
     changed: list[Path] = []
