@@ -69,18 +69,16 @@ Committed `nmg-providers.json` stores your project's default provider for each c
 
 - `options.local-mflux.model`: `flux2-klein-4b` (default) or `z-image-turbo`
 - `options.nano-banana.mode`: `auto` (default), `antigravity`, or `gemini-api`
-- `options.lyria.model`: `lyria-4` (default)
-- `options.gemini-tts.model`: `gemini-3.8-flash-tts` (default) or `gemini-3.8-flash-lite-tts`
-  (plus optional `voice` and `style` strings)
+
+Audio roles (`music`, `sfx`, `speech`) each allow `elevenlabs` (default) or `none`.
 
 An optional git-ignored `nmg-providers.local.json` overrides any subset of defaults or options for
 your machine. Neither file stores API keys or billing credentials.
 
 ### Optional: Gemini API (Prepay-capped Google AI Ultra monthly credits)
 
-Native Gemini API providers (`nano-banana` in `gemini-api` mode, `lyria`, and `gemini-tts`) read
-`GEMINI_API_KEY` from the process environment or your git-ignored `.env` file via the shared
-`google-genai` helper (`nmg_game_dev.gemini`).
+When using `nano-banana` in `gemini-api` mode, `nmg_game_dev.gemini` reads `GEMINI_API_KEY` from the
+process environment or your git-ignored `.env` file via the shared `google-genai` helper.
 
 1. Open Google AI Studio and claim your monthly Google AI Ultra credits.
 2. Select **Prepay** and keep **Auto-Reload OFF** (Paid-Tier privacy with no model training, and a

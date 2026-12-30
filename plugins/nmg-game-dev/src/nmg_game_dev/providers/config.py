@@ -25,7 +25,6 @@ from .registry import (
     CONFIG_VERSION,
     DEFAULT_OPTIONS,
     DEFAULT_PROVIDERS,
-    FREE_STRING_OPTIONS,
     LOCAL_CONFIG_FILENAME,
     ROLES,
     ProviderConfig,
@@ -160,8 +159,7 @@ def validate_providers_dict(
                     f"{', '.join(sorted(ALLOWED_OPTIONS[provider]))}.",
                 )
             provider_schema = ALLOWED_OPTIONS[provider]
-            free_keys = FREE_STRING_OPTIONS.get(provider, frozenset())
-            valid_key_list = sorted(set(provider_schema) | free_keys)
+            valid_key_list = sorted(provider_schema)
             cleaned_opts: dict[str, str] = {}
             for key, value in opts.items():
                 if not isinstance(key, str) or key not in valid_key_list:
@@ -172,16 +170,6 @@ def validate_providers_dict(
                         f"unknown option key {key!r} for provider {provider!r}.",
                         f"Use valid option keys for {provider}: {valid_keys}.",
                     )
-                if key in free_keys:
-                    if not isinstance(value, str) or not value.strip():
-                        raise _invalid(
-                            source,
-                            f"options.{provider}.{key}",
-                            f"invalid value {value!r} for options.{provider}.{key}.",
-                            f"Set options.{provider}.{key} to a non-empty string.",
-                        )
-                    cleaned_opts[key] = value.strip()
-                    continue
                 allowed_values = provider_schema[key]
                 if not isinstance(value, str) or value not in allowed_values:
                     valid_values = ", ".join(allowed_values)
