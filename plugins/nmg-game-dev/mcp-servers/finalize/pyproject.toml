@@ -9,7 +9,7 @@ description = "finalize MCP server: finalize an authored Blender asset into Desk
 requires-python = ">=3.11"
 license = { text = "Proprietary" }
 authors = [{ name = "Nunley Media Group" }]
-dependencies = ["mcp>=1.2,<2", "nmg-game-dev"]
+dependencies = ["mcp>=1.2,<2", "nmg-game-dev[gemini]"]
 
 [project.scripts]
 finalize-mcp = "finalize_mcp.server:main"

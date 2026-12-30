@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Final, Protocol
@@ -141,6 +142,28 @@ def resolve_blender(
     )
 
 
+def blender_subprocess_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Return a clean environment for spawning Blender.
+
+    On Linux, drops ``VIRTUAL_ENV``, ``PYTHONHOME``, ``PYTHONPATH``, and ``PATH`` entries whose
+    parent holds ``pyvenv.cfg`` so a system-Python Blender keeps its own ``site-packages``.
+    """
+    merged = dict(os.environ if env is None else env)
+    if sys.platform != "linux":
+        return merged
+    for key in ("VIRTUAL_ENV", "PYTHONHOME", "PYTHONPATH"):
+        merged.pop(key, None)
+    raw_path = merged.get("PATH", "")
+    if raw_path:
+        entries = [
+            entry
+            for entry in raw_path.split(os.pathsep)
+            if entry and not (Path(entry).parent / "pyvenv.cfg").is_file()
+        ]
+        merged["PATH"] = os.pathsep.join(entries)
+    return merged
+
+
 class SubprocessStepRunner:
     """Runs each step in a headless Blender process.
 
@@ -191,6 +214,7 @@ class SubprocessStepRunner:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
+                env=blender_subprocess_env(),
             )
             assert process.stdout is not None
             for line in process.stdout:
@@ -229,7 +253,11 @@ class SubprocessStepRunner:
         log_path = job_dir / "blender-hash.log"
         with log_path.open("w", encoding="utf-8") as log:
             exit_code = subprocess.run(
-                command, stdout=log, stderr=subprocess.STDOUT, check=False
+                command,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                check=False,
+                env=blender_subprocess_env(),
             ).returncode
         if not hash_path.is_file():
             raise PipelineError(

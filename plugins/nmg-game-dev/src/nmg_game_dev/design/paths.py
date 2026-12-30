@@ -18,7 +18,7 @@ BACKLOG_NAME: Final = "backlog.json"
 
 
 def project_root(env: Mapping[str, str] | None = None, cwd: Path | None = None) -> Path:
-    """Return ``PROJECT_DIR`` or ``CLAUDE_PROJECT_DIR`` when set, otherwise ``cwd`` (default: working dir)."""
+    """Return ``PROJECT_DIR`` or ``CLAUDE_PROJECT_DIR`` when set, otherwise ``cwd``."""
     environment = os.environ if env is None else env
     for var in PROJECT_ENVS:
         configured = environment.get(var)

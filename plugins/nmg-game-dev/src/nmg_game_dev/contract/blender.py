@@ -12,7 +12,12 @@ import subprocess
 from pathlib import Path
 from typing import Final
 
-from nmg_game_dev.pipeline.blender_proc import resolve_blender as _resolve_blender
+from nmg_game_dev.pipeline.blender_proc import (
+    blender_subprocess_env,
+)
+from nmg_game_dev.pipeline.blender_proc import (
+    resolve_blender as _resolve_blender,
+)
 from nmg_game_dev.pipeline.errors import PipelineError
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[3]
@@ -55,7 +60,13 @@ def run_blender(
         command.append("--factory-startup")
     command.extend(["--python", str(ENTRY_SCRIPT), "--", subcommand, *args])
     try:
-        return subprocess.run(command, capture_output=True, text=True, check=False)
+        return subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=blender_subprocess_env(),
+        )
     except OSError as error:
         raise PipelineError(
             code="contract.blender_failed",

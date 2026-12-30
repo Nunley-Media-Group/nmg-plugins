@@ -17,7 +17,7 @@ PLUGIN_ROOT_ENVS: tuple[str, ...] = ("PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT")
 
 
 def framework_root(env: Mapping[str, str]) -> Path:
-    """The framework checkout: ``PLUGIN_ROOT`` or ``CLAUDE_PLUGIN_ROOT`` when set, else the package location."""
+    """The framework checkout: ``PLUGIN_ROOT`` / ``CLAUDE_PLUGIN_ROOT``, else package location."""
     for var in PLUGIN_ROOT_ENVS:
         raw = env.get(var, "").strip()
         if raw:

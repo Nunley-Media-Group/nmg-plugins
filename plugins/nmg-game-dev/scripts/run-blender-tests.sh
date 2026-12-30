@@ -5,10 +5,11 @@
 # Invoked by $nmg-sdlc:verify-code when a diff touches plugins/nmg-game-dev-blender-addon/**
 # or tests/blender/**.
 #
-# Blender resolution order mirrors scripts/start-blender-mcp.sh lines 19-33:
+# Blender resolution order mirrors scripts/start-blender-mcp.sh:
 #   1. BLENDER_BIN  — explicit executable override
-#   2. BLENDER_APP/Contents/MacOS/Blender  — app bundle override (default /Applications/Blender.app)
-#   3. /Applications/Blender.app/Contents/MacOS/Blender  — documented default
+#   2. explicit BLENDER_APP/Contents/MacOS/Blender  — app bundle override (no PATH fallback)
+#   3. /Applications/Blender.app/Contents/MacOS/Blender  — macOS default
+#   4. blender on PATH  — Linux / POSIX fallback
 #
 # Usage (from repo root):
 #   scripts/run-blender-tests.sh [target]
@@ -28,14 +29,45 @@ resolve_blender() {
     echo "${BLENDER_BIN}"
     return
   fi
-  local app="${BLENDER_APP:-/Applications/Blender.app}"
-  local bin="${app}/Contents/MacOS/Blender"
-  if [[ -x "${bin}" ]]; then
-    echo "${bin}"
+  if [[ -n "${BLENDER_APP:-}" ]]; then
+    local app_bin="${BLENDER_APP}/Contents/MacOS/Blender"
+    if [[ -x "${app_bin}" ]]; then
+      echo "${app_bin}"
+      return
+    fi
+    echo "run-blender-tests: Blender not found. Set BLENDER_BIN or BLENDER_APP (tried: ${app_bin})" >&2
+    exit 1
+  fi
+  local default_bin="/Applications/Blender.app/Contents/MacOS/Blender"
+  if [[ -x "${default_bin}" ]]; then
+    echo "${default_bin}"
     return
   fi
-  echo "run-blender-tests: Blender not found. Set BLENDER_BIN or BLENDER_APP (tried: ${bin})" >&2
+  local on_path
+  on_path="$(command -v blender 2>/dev/null || true)"
+  if [[ -n "${on_path}" && -x "${on_path}" ]]; then
+    echo "${on_path}"
+    return
+  fi
+  echo "run-blender-tests: Blender not found. Set BLENDER_BIN or BLENDER_APP (tried: ${default_bin}, blender on PATH)" >&2
   exit 1
+}
+
+# On Linux, drop active Python virtualenv variables and PATH entries belonging to a venv
+# (directories whose parent has pyvenv.cfg) so a system-Python Blender keeps its site-packages.
+clean_linux_path() {
+  local result="" entry parent
+  local -a entries=()
+  IFS=':' read -r -a entries <<< "${PATH:-}"
+  for entry in "${entries[@]}"; do
+    [[ -z "${entry}" ]] && continue
+    parent="$(dirname "${entry}")"
+    if [[ -f "${parent}/pyvenv.cfg" ]]; then
+      continue
+    fi
+    result="${result:+${result}:}${entry}"
+  done
+  echo "${result}"
 }
 
 BLENDER="$(resolve_blender)"
@@ -51,6 +83,13 @@ mkdir -p "${user_scripts}/addons"
 trap 'rm -rf "${user_scripts}"' EXIT
 
 status=0
-BLENDER_USER_SCRIPTS="${user_scripts}" "${BLENDER}" --background --python-exit-code 1 \
-  --python tests/blender/_runner.py -- "${target}" || status=$?
+if [[ "$(uname -s)" == "Linux" ]]; then
+  BLENDER_CLEAN_PATH="$(clean_linux_path)"
+  env -u VIRTUAL_ENV -u PYTHONHOME -u PYTHONPATH PATH="${BLENDER_CLEAN_PATH}" \
+    BLENDER_USER_SCRIPTS="${user_scripts}" "${BLENDER}" --background --python-exit-code 1 \
+    --python tests/blender/_runner.py -- "${target}" || status=$?
+else
+  BLENDER_USER_SCRIPTS="${user_scripts}" "${BLENDER}" --background --python-exit-code 1 \
+    --python tests/blender/_runner.py -- "${target}" || status=$?
+fi
 exit "${status}"

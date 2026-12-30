@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from nmg_game_dev.godot.binary import DEFAULT_GODOT_APP_BINARY
-from nmg_game_dev.onboard.blender import DEFAULT_EXTENSIONS_DIR, link_addon
+from nmg_game_dev.onboard.blender import default_extensions_dir, link_addon
 from nmg_game_dev.onboard.commands import (
     FreeBytes,
     HostFacts,
@@ -135,7 +135,8 @@ def _check_framework(framework: Path) -> None:
         raise OnboardError(
             "onboard.framework_incomplete",
             f"The framework at {framework} is missing: {', '.join(missing)}.",
-            "Set PLUGIN_ROOT or CLAUDE_PLUGIN_ROOT to a complete nmg-game-dev checkout, or reinstall the plugin.",
+            "Set PLUGIN_ROOT or CLAUDE_PLUGIN_ROOT to a complete nmg-game-dev checkout, "
+            "or reinstall the plugin.",
         )
 
 
@@ -178,7 +179,7 @@ def _check_prerequisites(
 
 def _extensions_dir(env: Mapping[str, str]) -> Path:
     raw = env.get(EXTENSIONS_DIR_ENV, "").strip()
-    return Path(raw).expanduser() if raw else DEFAULT_EXTENSIONS_DIR
+    return Path(raw).expanduser() if raw else default_extensions_dir(env)
 
 
 def _design_dir(target: Path) -> StepResult:
