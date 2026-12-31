@@ -143,7 +143,7 @@ The entry's `message` keeps the count and names the first sample's position.
 | `floating` | Yes | A part's surface is farther than `gap_tolerance` from every part of the main body | Move or extend the part until it touches the body, or join it to its neighbour |
 | `non_manifold` | Yes | A part has edges that do not have exactly two faces | Close the open edges |
 | `over_budget` | Yes | The total triangles exceed the Desktop `tris` for the `asset_class` | Remove triangles, or raise the class's Desktop `tris` in `nmg-budgets.json` |
-| `interpenetration` | No | Two parts' surfaces cross, or a vertex of one part lies deeper than `gap_tolerance` inside the other | Separate the parts so they only touch, unless the overlap is intentional |
+| `interpenetration` | Yes | Two parts' surfaces cross, or a vertex of one part lies deeper than `gap_tolerance` inside the other (unless explicitly whitelisted) | Separate the parts so they only touch, or whitelist intentional joins via `allowed_overlaps` / `nmg_allow_overlap` |
 
 The main body is the connected group of parts with the largest summed bounds volume. Ties go to the
 group with more parts, then to the group whose first part name sorts first. Every part outside that
