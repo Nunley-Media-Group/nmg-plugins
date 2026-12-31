@@ -52,7 +52,8 @@ class ContractReport(BaseModel):
         asset: The asset name, e.g. ``Crate``.
         asset_class: The asset class, read from the JSON key ``class``.
         passed: ``True`` when no rule failed.
-        findings: One entry per violated rule; empty when ``passed`` is ``True``.
+        findings: One entry per rule finding; empty when no rules fired (non-blocking
+            ``"warning"`` findings may be present when ``passed`` is ``True``).
         snapshot: Per-object measurements the checks read.
     """
 

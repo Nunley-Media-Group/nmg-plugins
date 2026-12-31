@@ -1,5 +1,5 @@
-"""Mesh checks: loose vertices, zero-area faces, duplicate vertices, inconsistent normals, and
-twist seams.
+"""Mesh checks: loose vertices, zero-area faces, duplicate vertices, inconsistent normals,
+twist seams, and open boundary-edge ratios.
 
 The caller passes a mesh it owns (an evaluated copy), so nothing here touches the scene. Each
 finding counts every offending element and carries located samples: the lowest SAMPLE_LIMIT
@@ -20,9 +20,69 @@ from .report import finding
 
 DUPLICATE_DISTANCE = 1e-5
 ZERO_AREA_LIMIT = 1e-8
+BOUNDARY_WARN_RATIO = 0.02
+BOUNDARY_ERROR_RATIO = 0.05
+OPEN_SHEET_PROP = "nmg_open_sheet"
+CLOSED_SOLID_CLASSES = frozenset(
+    {"small_prop", "standard_prop", "hero_prop", "character", "environment_piece"}
+)
 SAMPLE_LIMIT = 5
 _POSITION_DECIMALS = 6
 _MESSAGE_DECIMALS = 4
+_RATIO_DECIMALS = 6
+
+
+def is_open_sheet(obj: bpy.types.Object, mesh: bpy.types.Mesh | None = None) -> bool:
+    """True when ``obj`` opts out of ``geometry.shredded_mesh`` via ``nmg_open_sheet``.
+
+    Honors ``obj["nmg_open_sheet"] = True`` or every face's assigned material carrying
+    ``mat["nmg_open_sheet"] = True``.
+    """
+    if bool(obj.get(OPEN_SHEET_PROP, False)):
+        return True
+    data = obj.data if mesh is None else mesh
+    if data is None or not data.polygons:
+        return False
+    used = {poly.material_index for poly in data.polygons}
+    slots = obj.material_slots
+    for index in used:
+        if index < 0 or index >= len(slots):
+            return False
+        material = slots[index].material
+        if material is None or not bool(material.get(OPEN_SHEET_PROP, False)):
+            return False
+    return True
+
+
+def classify_boundary_ratio(
+    ratio: float,
+    *,
+    error_ratio: float = BOUNDARY_ERROR_RATIO,
+    warn_ratio: float = BOUNDARY_WARN_RATIO,
+) -> str | None:
+    """Return ``"error"``, ``"warning"``, or ``None`` for an open boundary-edge ratio."""
+    if ratio > error_ratio:
+        return "error"
+    if ratio > warn_ratio:
+        return "warning"
+    return None
+
+
+def boundary_edge_ratio(
+    mesh_or_bm: bmesh.types.BMesh | bpy.types.Mesh,
+    weld_dist: float = DUPLICATE_DISTANCE,
+) -> float:
+    """Return the ratio of single-face boundary edges to total edges after temporary welding.
+
+    Accepts either a ``BMesh`` or a ``Mesh`` and always operates on a scratch copy so the caller's
+    geometry is never mutated. Returns ``0.0`` when the mesh has no edges.
+    """
+    bm = _scratch_bmesh(mesh_or_bm)
+    try:
+        boundary, total = _boundary_edges(bm, weld_dist=weld_dist)
+        return 0.0 if total == 0 else len(boundary) / total
+    finally:
+        bm.free()
 
 
 def geometry_findings(
@@ -30,6 +90,11 @@ def geometry_findings(
     mesh: bpy.types.Mesh,
     matrix_world: Matrix | None = None,
     group_names: Sequence[str] = (),
+    *,
+    asset_class: str | None = None,
+    open_sheet: bool = False,
+    boundary_error_ratio: float = BOUNDARY_ERROR_RATIO,
+    boundary_warn_ratio: float = BOUNDARY_WARN_RATIO,
 ) -> list[dict[str, Any]]:
     """Return one finding per geometry rule that has offending elements.
 
@@ -112,9 +177,81 @@ def geometry_findings(
                     samples,
                 )
             )
+        if not open_sheet and (asset_class is None or asset_class in CLOSED_SOLID_CLASSES):
+            shredded = _shredded_finding(
+                name,
+                bm,
+                world,
+                names,
+                error_ratio=boundary_error_ratio,
+                warn_ratio=boundary_warn_ratio,
+            )
+            if shredded is not None:
+                findings.append(shredded)
     finally:
         bm.free()
     return findings
+
+
+def _scratch_bmesh(mesh_or_bm: bmesh.types.BMesh | bpy.types.Mesh) -> bmesh.types.BMesh:
+    if isinstance(mesh_or_bm, bmesh.types.BMesh):
+        return mesh_or_bm.copy()
+    bm = bmesh.new()
+    bm.from_mesh(mesh_or_bm)
+    return bm
+
+
+def _boundary_edges(
+    bm: bmesh.types.BMesh,
+    weld_dist: float = DUPLICATE_DISTANCE,
+) -> tuple[list[bmesh.types.BMEdge], int]:
+    """Weld ``bm`` in place at ``weld_dist`` and return ``(boundary_edges, total_edges)``."""
+    if weld_dist > 0.0 and bm.verts:
+        bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=weld_dist)
+    bm.edges.index_update()
+    total = len(bm.edges)
+    if total == 0:
+        return [], 0
+    boundary = sorted(
+        (edge for edge in bm.edges if len(edge.link_faces) == 1),
+        key=lambda edge: edge.index,
+    )
+    return boundary, total
+
+
+def _shredded_finding(
+    name: str,
+    source_bm: bmesh.types.BMesh,
+    world: Matrix,
+    names: Sequence[str],
+    *,
+    error_ratio: float,
+    warn_ratio: float,
+) -> dict[str, Any] | None:
+    """Check welded open boundary-edge ratio on a scratch copy of ``source_bm``."""
+    welded = source_bm.copy()
+    try:
+        boundary, total = _boundary_edges(welded, weld_dist=DUPLICATE_DISTANCE)
+        if total == 0:
+            return None
+        ratio = len(boundary) / total
+        severity = classify_boundary_ratio(ratio, error_ratio=error_ratio, warn_ratio=warn_ratio)
+        if severity is None:
+            return None
+        deform = welded.verts.layers.deform.active
+        samples = [_edge_sample(edge, world, deform, names) for edge in boundary[:SAMPLE_LIMIT]]
+        message = (
+            f"{name} has {len(boundary)} open boundary edge(s) out of {total} "
+            f"({ratio * 100:.1f}%, {severity})"
+        )
+        return _located("geometry.shredded_mesh", name, message, len(boundary), samples) | {
+            "severity": severity,
+            "boundary_edges": len(boundary),
+            "total_edges": total,
+            "boundary_ratio": round(ratio, _RATIO_DECIMALS),
+        }
+    finally:
+        welded.free()
 
 
 def recalc_island_normals(bm: bmesh.types.BMesh) -> None:

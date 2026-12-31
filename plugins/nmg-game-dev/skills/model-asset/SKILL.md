@@ -92,9 +92,17 @@ checks decide what passes. Build to these rules, which match what `geometry.norm
 
 - Open sheets (floors, roof planes, decals, ground sheets) are allowed where nothing sees underneath.
   Wind every face of a sheet consistently and make it face the viewer. The check compares neighbouring
-  faces only, so a consistently wound sheet passes wherever it sits.
-- Closed parts must face outward. The check recalculates each closed part on its own and reports the
-  faces that point inward.
+  faces only, so a consistently wound sheet passes wherever it sits. Mark intentional open sheets
+  with `obj["nmg_open_sheet"] = True` (or assign every face to a material with
+  `mat["nmg_open_sheet"] = True`) so `geometry.shredded_mesh` skips them while `geometry.normals`
+  still checks winding.
+- Closed parts must face outward and stay watertight: after temporary welding (`1e-5` m),
+  `geometry.shredded_mesh` warns when open boundary edges exceed `2%` of total edges and fails above
+  `5%`, reporting located edge-midpoint samples (`terrain` is exempt). The check also recalculates
+  each closed part on its own and reports faces that point inward.
+- Non-terrain meshes must not keep unreferenced `color_attributes` layers (such as authoring masks
+  like `Dirt`); `geometry.unexpected_color_attribute` fails validation and Desktop cleanup strips
+  unreferenced layers before glTF export.
 - A closed part must not join itself back with reversed winding through a narrow seam. The check
   reports such a seam as `geometry.twist_seam`, with the seam edges' midpoints; delete the faces at
   those edges and rebuild the join.

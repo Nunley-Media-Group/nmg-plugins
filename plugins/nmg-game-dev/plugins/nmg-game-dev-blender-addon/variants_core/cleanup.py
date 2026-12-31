@@ -10,7 +10,14 @@ from mathutils import Matrix, Vector
 from ..contract_core.geometry import SAMPLE_LIMIT
 from ..contract_core.validate import bottom_center, pivot_meshes
 from .assets import asset_armature, asset_meshes, require_asset
-from .meshes import TwistRepair, clean_mesh, evaluated_mesh, replace_mesh, triangle_count
+from .meshes import (
+    TwistRepair,
+    clean_mesh,
+    evaluated_mesh,
+    replace_mesh,
+    strip_unreferenced_color_attributes,
+    triangle_count,
+)
 from .rest_pose import rest_pose
 
 _POSITION_DECIMALS = 6
@@ -25,12 +32,15 @@ def cleanup_desktop(collection_name: str) -> dict[str, Any]:
         tris_before = triangle_count(obj.data)
         _apply_modifiers(obj, rig)
         repair = clean_mesh(obj.data)
+        materials = [slot.material for slot in obj.material_slots if slot.material is not None]
+        stripped_colors = strip_unreferenced_color_attributes(obj.data, materials)
         objects.append(
             {
                 "name": obj.name,
                 "tris_before": tris_before,
                 "tris_after": triangle_count(obj.data),
                 "twist_repair": _twist_report(obj, repair),
+                "stripped_color_attributes": stripped_colors,
             }
         )
     return {
@@ -38,6 +48,11 @@ def cleanup_desktop(collection_name: str) -> dict[str, Any]:
         "objects": objects,
         "tris_before": sum(item["tris_before"] for item in objects),
         "tris_after": sum(item["tris_after"] for item in objects),
+        "stripped_color_attributes": {
+            item["name"]: item["stripped_color_attributes"]
+            for item in objects
+            if item["stripped_color_attributes"]
+        },
         "pivot": reseat_desktop(collection_name),
     }
 

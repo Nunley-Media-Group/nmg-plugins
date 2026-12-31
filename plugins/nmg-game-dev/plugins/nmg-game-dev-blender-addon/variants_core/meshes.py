@@ -9,6 +9,7 @@ from typing import TypedDict
 import bmesh
 import bpy
 
+from ..contract_core.color_attributes import unreferenced_color_attributes
 from ..contract_core.geometry import normal_violations, recalc_island_normals, twist_seam_edges
 from .errors import VariantError
 
@@ -50,6 +51,28 @@ def replace_mesh(obj: bpy.types.Object, mesh: bpy.types.Mesh) -> None:
     obj.data = mesh
     if old is not None and old.users == 0:
         bpy.data.meshes.remove(old)
+
+
+def strip_unreferenced_color_attributes(
+    mesh: bpy.types.Mesh, materials: Sequence[bpy.types.Material]
+) -> list[str]:
+    """Remove ``mesh.color_attributes`` layers not referenced by ``materials``.
+
+    Returns the sorted list of removed layer names.
+    """
+    offending = unreferenced_color_attributes(mesh, materials)
+    if not offending:
+        return []
+    removed: list[str] = []
+    attrs = mesh.color_attributes
+    for name in offending:
+        layer = attrs.get(name)
+        if layer is not None:
+            attrs.remove(layer)
+            removed.append(name)
+    if removed:
+        mesh.update()
+    return removed
 
 
 def clean_mesh(mesh: bpy.types.Mesh) -> TwistRepair:

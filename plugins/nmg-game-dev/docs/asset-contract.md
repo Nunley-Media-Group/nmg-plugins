@@ -66,6 +66,23 @@ viewport or renderer is not done.
   merging raise `geometry.duplicates`.
 - No loose vertices, zero-area faces, or duplicate geometry. Visible interpenetration
   is a defect; hidden interior faces should be removed where practical.
+- Closed-solid asset classes (`small_prop`, `standard_prop`, `hero_prop`, `character`, and
+  non-sheet `environment_piece`) are checked for shredded geometry after temporary welding at the
+  duplicate distance (`1e-5` m). `geometry.shredded_mesh` emits a warning when the open
+  boundary-edge ratio (`boundary_edges / total_edges`) exceeds `2%` (`0.02`) and fails validation
+  when it exceeds `5%` (`0.05`), reporting the boundary-edge count, total edges, ratio, and
+  located sample edge midpoints. `terrain` is exempt. Legitimate open sheets (foliage cards,
+  decals, ground sheets, single-sided floors or walls) opt out explicitly with
+  `obj["nmg_open_sheet"] = True`, or by assigning every face to a material with
+  `mat["nmg_open_sheet"] = True`; consistent winding checks (`geometry.normals`) still run on
+  opted-out sheets.
+- Non-terrain meshes must not carry unreferenced `color_attributes` layers (such as leftover
+  authoring masks like `Dirt`). Validation fails with `geometry.unexpected_color_attribute`,
+  naming the mesh and offending layer(s). Only layers sampled by a `ShaderNodeVertexColor` or
+  `GEOMETRY`-domain `ShaderNodeAttribute` in the mesh's materials (including nested shader node
+  groups) are permitted. Desktop cleanup strips unreferenced color attributes before glTF export
+  and records removed layer names in its result, so stray `COLOR_0`/`COLOR_1` attributes cannot
+  ship in exported `.glb` files.
 - Triangle counts within the budget for the asset class (section 6).
 
 ## 4. UVs and materials
