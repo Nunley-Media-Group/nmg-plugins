@@ -23,7 +23,11 @@ from ..terrain_core.export import export_terrain
 from ..terrain_core.heightfield import CHUNK_QUADS
 from ..terrain_core.reimport import terrain_reimport_check, write_height_samples
 from ..terrain_core.variants import DESKTOP, MOBILE, TerrainVariant, terrain_variants
-from ..utils.budgets import BudgetOverrideError, resolve_budget
+from ..utils.budgets import (
+    COLLISION_POLICIES,
+    BudgetOverrideError,
+    resolve_budget,
+)
 from ..variants_core.assets import (
     asset_meshes,
     desktop_export_objects,
@@ -199,6 +203,7 @@ def _export(
     asset_class = str(request["asset_class"])
     export_root = str(request["export_root"])
     budgets_path = _budgets_path(request)
+    collision = _collision_policy(request)
     if asset_class == TERRAIN_CLASS:
         return _export_terrain(collection, category, export_root, budgets_path, job)
     require_export_root(export_root)
@@ -247,6 +252,7 @@ def _export(
         metrics=metrics,
         exported=exported,
         material_variants=material_variants,
+        collision=collision,
     )
     assets = write_sidecars(variant_root, payload)
     outputs.update(
@@ -516,6 +522,20 @@ def _save_copy(path: Path) -> Path:
 def _budgets_path(request: Mapping[str, Any]) -> str | None:
     value = request.get("budgets_path")
     return str(value) if value else None
+
+
+def _collision_policy(request: Mapping[str, Any]) -> str | None:
+    value = request.get("collision")
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, str) or value not in COLLISION_POLICIES:
+        allowed = ", ".join(COLLISION_POLICIES)
+        raise VariantError(
+            "export.collision_invalid",
+            f"Invalid collision policy {value!r} in request. Allowed values: {allowed}.",
+            f"Use one of: {allowed}.",
+        )
+    return value
 
 
 def _step_code(step: str, code: str) -> str:

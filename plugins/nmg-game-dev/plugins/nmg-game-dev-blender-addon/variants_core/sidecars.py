@@ -51,13 +51,16 @@ def _asset(
             "layers": len(block["layers"]),
             "max_texture_px": block["max_texture_px"],
         }
-    return {
+    asset: dict[str, Any] = {
         "class": payload["class"],
         "tris": block["tris"],
         "max_texture_px": block["max_texture_px"],
         "materials": block["materials"],
         "meshes": list(meshes),
     }
+    if "collision" in payload:
+        asset["collision"] = payload["collision"]
+    return asset
 
 
 def mesh_payload(
@@ -69,6 +72,7 @@ def mesh_payload(
     metrics: Mapping[str, Any],
     exported: Mapping[str, Any],
     material_variants: Mapping[str, Any] | None = None,
+    collision: str | None = None,
 ) -> dict[str, Any]:
     """The sidecar payload of a mesh asset from the variants metrics and the export result.
 
@@ -99,6 +103,9 @@ def mesh_payload(
     # The key exists only when the asset declares material variants (#148, AC4 and AC7).
     if material_variants is not None:
         payload["material_variants"] = dict(material_variants)
+    # The key exists only when an explicit per-asset collision policy override was supplied (#391).
+    if collision is not None:
+        payload["collision"] = collision
     return payload
 
 

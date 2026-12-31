@@ -12,16 +12,15 @@ also pass their contract reports through ``quality.contract.gate``.
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from types import ModuleType
 from typing import Any, Final, Literal
 
 from nmg_game_dev.quality.contract import gate, load_report
 
+from ._budgets import DEFAULT_BUDGET_TABLE, load_budgets_module
 from .errors import PipelineError
 from .request import FinalizeRequest
 
@@ -71,10 +70,7 @@ _TEXTURE_SETTINGS_VERSION: Final = "1"
 # variants_core/glb_images.py. Both export and import_godot carry it, so assets finalized before
 # external-URI GLB textures (#332) re-export and re-import without moving _STEP_VERSION.
 _EXTERNAL_TEXTURES_VERSION: Final = "1"
-_REPO_ROOT: Final = Path(__file__).resolve().parents[3]
-_BUDGET_TABLE: Final = (
-    _REPO_ROOT / "plugins" / "nmg-game-dev-blender-addon" / "utils" / "budgets.py"
-)
+_BUDGET_TABLE: Final = DEFAULT_BUDGET_TABLE
 
 
 @dataclass(frozen=True)
@@ -151,28 +147,6 @@ def ordered_steps(steps: tuple[str, ...] | list[str]) -> tuple[StepName, ...]:
     return tuple(name for name in STEP_ORDER if name in needed)
 
 
-def _load_budgets_module() -> ModuleType:
-    """Load the add-on's pure-Python budget table without importing ``bpy``."""
-    if not _BUDGET_TABLE.is_file():
-        raise PipelineError(
-            code="variants.budget_override_invalid",
-            message=f"Budget table not found: {_BUDGET_TABLE}",
-            remediation="Restore plugins/nmg-game-dev-blender-addon/utils/budgets.py.",
-            stage="finalize",
-        )
-    spec = importlib.util.spec_from_file_location("nmg_game_dev_addon_budgets", _BUDGET_TABLE)
-    if spec is None or spec.loader is None:
-        raise PipelineError(
-            code="variants.budget_override_invalid",
-            message=f"Could not load budget table at {_BUDGET_TABLE}",
-            remediation="Restore plugins/nmg-game-dev-blender-addon/utils/budgets.py.",
-            stage="finalize",
-        )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def budget_fingerprint(budgets_path: Path | None, asset_class: str) -> str:
     """Return a hash of the effective Desktop and Mobile budgets for ``asset_class``.
 
@@ -182,7 +156,7 @@ def budget_fingerprint(budgets_path: Path | None, asset_class: str) -> str:
     ``PipelineError`` (``variants.budget_override_invalid``) when the override file or class is
     invalid.
     """
-    budgets = _load_budgets_module()
+    budgets = load_budgets_module(_BUDGET_TABLE)
     try:
         effective: dict[str, dict[str, int]] = {
             str(variant): dict(budgets.resolve_budget(asset_class, budgets_path, variant))
@@ -239,7 +213,13 @@ def _declared_textures(text: bytes, base: Path) -> list[Path]:
     return textures
 
 
-def settings_hash(step: StepName, request: FinalizeRequest, budgets: str) -> str:
+def settings_hash(
+    step: StepName,
+    request: FinalizeRequest,
+    budgets: str,
+    *,
+    collision_policy: str | None = None,
+) -> str:
     """Return the SHA-256 of the canonical settings that a whole-step output depends on.
 
     Per-clip steps have no whole-step key; see ``clip_settings_hash``.
@@ -275,6 +255,8 @@ def settings_hash(step: StepName, request: FinalizeRequest, budgets: str) -> str
         settings["material_variants"] = material_variants_fingerprint(
             request.material_variants_path
         )
+        if request.collision is not None:
+            settings["collision"] = request.collision
     elif step == "reimport":
         settings["collection"] = request.collection
     elif step == "import_godot":
@@ -290,6 +272,11 @@ def settings_hash(step: StepName, request: FinalizeRequest, budgets: str) -> str
         settings["material_variants"] = material_variants_fingerprint(
             request.material_variants_path
         )
+        effective_collision = (
+            request.collision if request.collision is not None else collision_policy
+        )
+        if effective_collision is not None:
+            settings["collision_policy"] = effective_collision
     else:
         raise ValueError(f"{step} is a per-clip step and has no whole-step settings hash")
     return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
