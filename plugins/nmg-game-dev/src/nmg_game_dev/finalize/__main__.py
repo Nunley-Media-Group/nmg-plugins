@@ -217,6 +217,12 @@ def _add_asset_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--force", action="store_true", help="Rerun every step, ignoring the cache."
     )
+    parser.add_argument(
+        "--rename-only",
+        action="store_true",
+        help="Rename and pack already-baked PBR image datablocks to contract names without "
+        "running Cycles baking (#387).",
+    )
     parser.add_argument("--json", action="store_true", help="Print the result as JSON on stdout.")
     parser.add_argument(
         "--fail-fast",
@@ -309,6 +315,7 @@ def _run_single_command(
             device=args.device or "GPU",
             compatible_with=args.compatible_with,
             material_variants_path=args.material_variants,
+            rename_only=args.rename_only,
         )
     except MissingArgumentError as error:
         return _report_error(error.payload(), args.json, out, err)
@@ -365,6 +372,7 @@ def _run_batch_command(
         "blend": args.blend,
         "budgets_path": args.budgets,
         "device": args.device,
+        "rename_only": True if args.rename_only else None,
     }
     try:
         entries = (

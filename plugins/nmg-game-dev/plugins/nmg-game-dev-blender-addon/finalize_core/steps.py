@@ -145,6 +145,7 @@ def _bake(
         _budgets_path(request),
         str(request.get("device", "GPU")),
         int(request.get("samples", _DEFAULT_SAMPLES)),
+        rename_only=bool(request.get("rename_only", False)),
     )
     blend = _save_copy(job / "bake.blend")
     state = "cache hit" if result.get("cache_hit") else "baked"

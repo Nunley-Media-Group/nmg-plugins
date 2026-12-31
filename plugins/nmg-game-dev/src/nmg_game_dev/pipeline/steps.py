@@ -54,8 +54,8 @@ ENVELOPE_SCHEMA_VERSION: Final = 1
 # budgets rather than the raw budget table and override file bytes.
 _STEP_VERSION: Final = "6"
 # Mirrors BAKE_VERSION in the add-on's bake_core/cache.py, which imports bpy.  Only the bake key
-# carries it, so a bake change (#240) misses cached bake outputs without moving _STEP_VERSION.
-_BAKE_VERSION: Final = "2"
+# carries it, so a bake change (#240, #387) misses cached bake outputs without moving _STEP_VERSION.
+_BAKE_VERSION: Final = "3"
 # Mirrors COLLISION_VERSION in nmg_game_dev/godot/collision.py.  Only the import_godot key carries
 # it, so assets finalized before per-class collision (#314) rerun import_godot without moving
 # _STEP_VERSION or invalidating earlier Blender steps.
@@ -258,6 +258,8 @@ def settings_hash(step: StepName, request: FinalizeRequest, budgets: str) -> str
             "device": request.device,
             "bake_version": _BAKE_VERSION,
         }
+        if request.rename_only:
+            settings["rename_only"] = True
         settings["budgets"] = budgets
     elif step == "variants":
         settings |= {"collection": request.collection, "asset_class": request.asset_class}

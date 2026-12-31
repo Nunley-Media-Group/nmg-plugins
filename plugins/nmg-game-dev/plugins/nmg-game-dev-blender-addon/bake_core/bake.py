@@ -9,13 +9,18 @@ The authored materials are never changed: every pass runs on a copy that is remo
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 import bpy
+import numpy as np
 
+from .channel_proof import is_flat_ao
 from .errors import BakeError
 
 CHANNELS: tuple[str, ...] = ("BC", "ROUGH", "METAL", "N", "AO")
+MIN_AO_DISTANCE = 0.5
+DEFAULT_AO_DISTANCE = 10.0
+AO_EMIT_MIN_SAMPLES = 8
 BAKE_TYPES: dict[str, str] = {
     "BC": "EMIT",
     "ROUGH": "EMIT",
@@ -61,12 +66,19 @@ def new_channel_image(name: str, size: int) -> bpy.types.Image:
     return image
 
 
+def _invoke_bake(**kwargs: object) -> object:
+    """Thin wrapper around ``bpy.ops.object.bake`` so tests can intercept Cycles calls cleanly."""
+    return bpy.ops.object.bake(**kwargs)
+
+
 def bake_channel(
     meshes: Sequence[bpy.types.Object],
     sources: Sequence[bpy.types.Material],
     targets: Sequence[bpy.types.Image],
     channel: str,
     size: int,
+    *,
+    allow_ao_fallback: bool = True,
 ) -> None:
     """Bake one channel of every source material into targets[i], one source per pass.
 
@@ -80,6 +92,7 @@ def bake_channel(
     atlas is baked in sequential passes instead.
     """
     copies = [_channel_copy(source, channel, index, size) for index, source in enumerate(sources)]
+    fallback_copies: list[bpy.types.Material] = []
     originals = {mesh.name: list(mesh.data.materials) for mesh in meshes}
     active_slots = {mesh.name: mesh.active_material_index for mesh in meshes}
     index_of = {source.as_pointer(): index for index, source in enumerate(sources)}
@@ -91,28 +104,42 @@ def bake_channel(
                     slots[slot_index] = copies[index_of[material.as_pointer()]]
         _select(meshes)
         cleared: set[int] = set()
-        for active, _ in enumerate(copies):
-            for other, copy in enumerate(copies):
-                tree = copy.node_tree
-                for node in tree.nodes:
-                    node.select = False
-                target = _set_target(copy, targets[other] if other == active else None)
-                if target is not None:
-                    tree.nodes.active = target
-                    target.select = True
-                else:
-                    tree.nodes.active = _output(copy)
-            image_key = targets[active].as_pointer()
-            clear = image_key not in cleared
-            cleared.add(image_key)
-            bpy.ops.object.bake(
-                type=BAKE_TYPES[channel],
-                margin=bake_margin(size),
-                use_clear=clear,
-                target="IMAGE_TEXTURES",
-                save_mode="INTERNAL",
-                **(_NORMAL_KWARGS if channel == "N" else {}),
-            )
+        fallback_targets: set[int] = set()
+        ao_guard = (
+            _ao_environment(meshes, bpy.context.scene)
+            if channel == "AO"
+            else nullcontext(DEFAULT_AO_DISTANCE)
+        )
+        with ao_guard as ao_distance:
+            for active, _ in enumerate(copies):
+                _prepare_target_pass(copies, targets, active)
+                image_key = targets[active].as_pointer()
+                clear = image_key not in cleared
+                cleared.add(image_key)
+                _invoke_bake(
+                    type=BAKE_TYPES[channel],
+                    margin=bake_margin(size),
+                    use_clear=clear,
+                    target="IMAGE_TEXTURES",
+                    save_mode="INTERNAL",
+                    **(_NORMAL_KWARGS if channel == "N" else {}),
+                )
+                if (
+                    channel == "AO"
+                    and allow_ao_fallback
+                    and (image_key in fallback_targets or _image_is_flat_ao(targets[active]))
+                ):
+                    fallback_targets.add(image_key)
+                    fallback = _ao_emit_fallback(
+                        meshes,
+                        copies,
+                        active,
+                        targets[active],
+                        size,
+                        ao_distance=ao_distance,
+                        clear=clear,
+                    )
+                    fallback_copies.append(fallback)
     except RuntimeError as error:
         raise BakeError(
             "internal_error",
@@ -123,7 +150,7 @@ def bake_channel(
         for mesh in meshes:
             _restore_slots(mesh, originals[mesh.name])
             mesh.active_material_index = active_slots[mesh.name]
-        for copy in copies:
+        for copy in [*copies, *fallback_copies]:
             bpy.data.materials.remove(copy)
 
 
@@ -246,6 +273,119 @@ def select_only(objects: Sequence[bpy.types.Object], active: bpy.types.Object) -
     for obj in objects:
         obj.select_set(True)
     view_layer.objects.active = active
+
+
+@contextmanager
+def _ao_environment(meshes: Sequence[bpy.types.Object], scene: bpy.types.Scene) -> Iterator[float]:
+    """Normalize ray visibility and world AO distance for AO baking, restoring them on exit."""
+    saved_vis = {obj.name: (obj.visible_diffuse, obj.visible_shadow) for obj in meshes}
+    world = scene.world
+    saved_distance = world.light_settings.distance if world is not None else None
+    effective_distance = (
+        max(saved_distance, DEFAULT_AO_DISTANCE)
+        if saved_distance is not None and saved_distance < MIN_AO_DISTANCE
+        else (saved_distance if saved_distance is not None else DEFAULT_AO_DISTANCE)
+    )
+    try:
+        for obj in meshes:
+            obj.visible_diffuse = True
+            obj.visible_shadow = True
+        if world is not None and saved_distance is not None and saved_distance < MIN_AO_DISTANCE:
+            world.light_settings.distance = effective_distance
+        yield effective_distance
+    finally:
+        for name, (diffuse, shadow) in saved_vis.items():
+            obj = bpy.data.objects.get(name)
+            if obj is not None:
+                obj.visible_diffuse = diffuse
+                obj.visible_shadow = shadow
+        if world is not None and saved_distance is not None:
+            world.light_settings.distance = saved_distance
+
+
+def _prepare_target_pass(
+    copies: Sequence[bpy.types.Material],
+    targets: Sequence[bpy.types.Image],
+    active: int,
+) -> None:
+    """Leave only the active copy carrying an active image-texture bake target node."""
+    for other, copy in enumerate(copies):
+        tree = copy.node_tree
+        for node in tree.nodes:
+            node.select = False
+        target = _set_target(copy, targets[other] if other == active else None)
+        if target is not None:
+            tree.nodes.active = target
+            target.select = True
+        else:
+            tree.nodes.active = _output(copy)
+
+
+def _image_is_flat_ao(image: bpy.types.Image) -> bool:
+    width, height = image.size
+    flat = np.empty(width * height * 4, dtype=np.float32)
+    image.pixels.foreach_get(flat)
+    rgba = flat.reshape(height, width, 4)
+    return is_flat_ao(rgba[..., 0], mask=rgba[..., 3] > 0.5)
+
+
+def _ao_emit_fallback(
+    meshes: Sequence[bpy.types.Object],
+    copies: Sequence[bpy.types.Material],
+    active: int,
+    target: bpy.types.Image,
+    size: int,
+    *,
+    ao_distance: float,
+    clear: bool,
+) -> bpy.types.Material:
+    """Re-bake AO via ``ShaderNodeAmbientOcclusion -> Emission`` when Cycles AO returns 1.0."""
+    samples = max(AO_EMIT_MIN_SAMPLES, int(bpy.context.scene.cycles.samples))
+    fallback = bpy.data.materials.new(f"__nmg_bake_AO_emit_{active}")
+    fallback.use_nodes = True
+    tree = fallback.node_tree
+    output = _output(fallback)
+    for node in [n for n in tree.nodes if n.type == "BSDF_PRINCIPLED"]:
+        tree.nodes.remove(node)
+    ao_node = tree.nodes.new("ShaderNodeAmbientOcclusion")
+    ao_node.samples = samples
+    ao_node.inputs["Distance"].default_value = ao_distance
+    emission = tree.nodes.new("ShaderNodeEmission")
+    tree.links.new(ao_node.outputs["AO"], emission.inputs["Color"])
+    tree.links.new(emission.outputs["Emission"], output.inputs["Surface"])
+    previous = copies[active]
+    saved_slots: list[tuple[bpy.types.Object, int]] = []
+    for mesh in meshes:
+        for slot_index, mat in enumerate(mesh.data.materials):
+            if mat is previous:
+                mesh.data.materials[slot_index] = fallback
+                saved_slots.append((mesh, slot_index))
+    try:
+        for other, copy in enumerate(copies):
+            if other == active:
+                continue
+            other_tree = copy.node_tree
+            for node in other_tree.nodes:
+                node.select = False
+            _set_target(copy, None)
+            other_tree.nodes.active = _output(copy)
+        for node in tree.nodes:
+            node.select = False
+        target_node = _set_target(fallback, target)
+        assert target_node is not None
+        tree.nodes.active = target_node
+        target_node.select = True
+        _invoke_bake(
+            type="EMIT",
+            margin=bake_margin(size),
+            use_clear=clear,
+            target="IMAGE_TEXTURES",
+            save_mode="INTERNAL",
+        )
+    finally:
+        for mesh, slot_index in saved_slots:
+            mesh.data.materials[slot_index] = previous
+    return fallback
 
 
 @contextmanager
