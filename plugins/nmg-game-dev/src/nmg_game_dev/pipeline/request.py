@@ -48,6 +48,8 @@ class FinalizeRequest(BaseModel):
         material_variants_path: The ``<collection>.material-variants.json`` declaration, given
             explicitly or found beside ``blend``.  ``None`` means the asset declares no material
             variants.  Validate and export key their cache on its bytes (#148).
+        rename_only: When ``True``, rename and pack already-baked PBR image datablocks to contract
+            names without launching Cycles baking (#387).
     """
 
     model_config = ConfigDict(frozen=True)
@@ -62,6 +64,7 @@ class FinalizeRequest(BaseModel):
     backlog_path: Path | None = None
     material_variants_path: Path | None = None
     compatible_with: tuple[str, ...] = ()
+    rename_only: bool = False
 
     @field_validator("compatible_with")
     @classmethod

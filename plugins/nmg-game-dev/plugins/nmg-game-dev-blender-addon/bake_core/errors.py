@@ -27,6 +27,14 @@ REASONS: Final[dict[str, str]] = {
     "material_limit": "Reduce the tiling materials to the class limit, then rerun the bake.",
     "proof_mismatch": "The baked render differs from the pre-bake render. Check the seams, color "
     "space, and roughness in the proof renders, fix the material, then rebake.",
+    "misnamed_image_datablocks": "Rename and pack the existing image datablocks to contract "
+    "T_<Name>_<Part>_{BC,N,ORM} names (or rerun with rename_only=True / --rename-only to rewire "
+    "without re-baking).",
+    "flat_ao": "Ensure the mesh has visible_diffuse and visible_shadow enabled and a sane "
+    "world.light_settings.distance, verify normals and self-occlusion, then rebake.",
+    "channel_delta_exceeded": "The baked PBR channels drifted from the pre-bake source textures. "
+    "Check UV packing, color space, and shader wiring (or use --rename-only for already-baked "
+    "materials), then rebake.",
     "internal_error": "Check the Blender log for the traceback, fix the cause, and rerun.",
 }
 
@@ -41,8 +49,9 @@ class BakeError(Exception):
         *,
         target: str = "",
         remediation: str | None = None,
+        code: str | None = None,
     ) -> None:
-        self.code = BAKE_ERROR_CODE
+        self.code = code or BAKE_ERROR_CODE
         self.reason = reason
         self.message = message
         self.target = target

@@ -36,6 +36,7 @@ finalize envelope. A refusal surfaces as `bake.texture.bake_failed` with stage `
 | `budgets_path` | Optional `nmg-budgets.json` with overrides (see below). |
 | `device` | `GPU` or `CPU`. `GPU` is used only when Cycles reports a non-CPU device; otherwise `CPU`. |
 | `samples` | Cycles samples per bake pass (default 32). |
+| `rename_only` | Optional keyword-only flag (default `False`). When `True`, renames and packs already-baked PBR image datablocks to `T_<Name>_<Part>_{BC,N,ORM}` and rewires `M_<Name>_<Part>` without launching Cycles. |
 
 The operator's fields are `collection_name`, `asset_class`, `out_dir` (a folder picker),
 `budgets_path`, `device`, and `samples`.
@@ -116,6 +117,16 @@ and the asset's alpha as the mask. The bake passes when, over the asset's pixels
 
 Otherwise it fails with `proof_mismatch`, and the file is restored to its authored state.
 
+`result["proof"]["channels"]` also records per-channel statistics (`BC`, `R`, `M`, `AO`) over the
+covered UV pixels. Around Cycles `AO` baking, `bake.py` normalizes `visible_diffuse = True`,
+`visible_shadow = True`, and tiny `world.light_settings.distance` values (restoring prior values
+in a context manager), and falls back to a `ShaderNodeAmbientOcclusion -> Emission` (`EMIT`) bake
+if Cycles `AO` returns uniform `1.0`. On non-flat, self-occluding meshes, the bake fails with:
+
+- `flat_ao` when final AO has `mean >= 0.995` and `std < 0.01`, and
+- `channel_delta_exceeded` when image-backed pre-bake PBR inputs drift beyond `|ΔBC| > 0.08`,
+  `|ΔR| > 0.12`, or `|ΔM| > 0.08`.
+
 ## Failure reasons
 
 Every failure raises `texture.bake_failed` with a reason, a message naming the material or mesh, and
@@ -134,6 +145,9 @@ a remediation. A failed run restores the authored materials, UV maps, and render
 | `texel_density` | A material slot of a mesh is below 256 px/m (Desktop) or 128 px/m (Mobile). Trim-atlas and flat-colour slots are exempt. | Raise the slot's density with more texture resolution or less UV area per meter, or set `nmg_trim_atlas` to `True` on a trim-atlas material. |
 | `material_limit` | A tiling asset has more materials than its limit: the Mobile limit for `environment_piece`, and the Desktop layer limit (4) for `terrain`. | Reduce the tiling materials to the class limit. |
 | `proof_mismatch` | The baked render differs from the pre-bake render beyond tolerance. | Check the seams, color space, and roughness in the proof renders, fix the material, then rebake. |
+| `misnamed_image_datablocks` | Surfaced with code `bake.misnamed_image_datablocks`. An already-baked PBR material (`_ALLOWED_UPSTREAM` nodes with multiple PBR image roles) references datablocks not matching `T_<Name>_<Part>_{BC,N,ORM}`. | Rename and pack the datablocks to contract names, or rerun with `rename_only=True` / `--rename-only`. |
+| `flat_ao` | The final AO channel on a non-flat, self-occluding mesh remained flat (`mean >= 0.995`, `std < 0.01`). | Check ray visibility, world AO distance, normals, and self-occlusion, then rebake. |
+| `channel_delta_exceeded` | Baked `BC`, `R`, or `M` mean shifted beyond tolerance (`±0.08`, `±0.12`, `±0.08`) against image-backed pre-bake inputs. | Check UV packing, color space, and shader wiring (or use `--rename-only` for already-baked materials), then rebake. |
 | `budget_invalid` | Unknown class, or a texture size that is not a power of two. | Use a listed class and power-of-two sizes. |
 | `collection_missing` | No collection with the given name. | Open the file that holds the asset. |
 | `no_mesh` | The collection has no mesh objects. | Add mesh objects, then rerun. |

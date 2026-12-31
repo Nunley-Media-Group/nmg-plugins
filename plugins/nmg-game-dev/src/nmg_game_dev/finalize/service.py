@@ -36,6 +36,7 @@ BATCH_ENTRY_KEYS: Final = frozenset(
         "device",
         "compatible_with",
         "material_variants_path",
+        "rename_only",
     }
 )
 
@@ -150,6 +151,7 @@ def build_request(
     device: str = "GPU",
     compatible_with: Sequence[str] = (),
     material_variants_path: str | Path | None = None,
+    rename_only: bool = False,
     root: str | Path | None = None,
 ) -> FinalizeRequest:
     """Validate the arguments into a ``FinalizeRequest``, defaulting project files.
@@ -186,6 +188,7 @@ def build_request(
             "backlog_path": backlog,
             "compatible_with": tuple(compatible_with),
             "material_variants_path": declaration,
+            "rename_only": rename_only,
         }
     )
 
@@ -242,6 +245,7 @@ def _request_from_entry(entry: object, shared: Mapping[str, object]) -> Finalize
             device=str(merged.get("device") or "GPU"),
             compatible_with=_compatible_with(merged.get("compatible_with")),
             material_variants_path=_optional_str(merged.get("material_variants_path")),
+            rename_only=bool(merged.get("rename_only", False)),
         )
     except MissingArgumentError as error:
         raise _EntryError(str(error)) from error

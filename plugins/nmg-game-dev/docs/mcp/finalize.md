@@ -68,7 +68,7 @@ logs to stderr only, because stdout is the MCP channel.
 python -m nmg_game_dev.finalize {all,validate,bake,variants,export,export_anims,reimport,import_godot,import_anims} \
   (--collection Crate [--collection Barrel ...] | --batch FILE) --export-root <dir> \
   [--category Props] [--class standard_prop] [--blend B] [--budgets P] [--material-variants P] \
-  [--device GPU|CPU] [--compatible-with Category/Name ...] [--force] [--fail-fast] \
+  [--device GPU|CPU] [--compatible-with Category/Name ...] [--force] [--rename-only] [--fail-fast] \
   [--wait [--wait-limit S]] [--json]
 
 python -m nmg_game_dev.finalize material-variants --category Props --collection Crate \
@@ -508,7 +508,8 @@ skipped. If none is executable, the job fails with `finalize.blender_not_found`.
 | `validate.material_variant.declaration_invalid` | The material-variants file is not valid JSON, or does not match the format in `docs/asset-contract.md` section 4. | Fix the file, then rerun. |
 | `finalize.material_variants_failed` | `nmg-variants.json` for the asset is missing or invalid. The message names the path. | Finalize the asset into that export root first, or pass the `export_root` it was finalized into. |
 | `quality.reimport_mismatch` | An exported `.glb` re-imported differently from its pre-export report, or a terrain's PNGs decoded differently from its pre-export heights. | Read the re-import report in the job directory, fix the export cause, then rerun. |
-| `bake.texture.bake_failed` | A texture bake failed. | Read `blender-bake.log` and fix the material it names, then rerun. |
+| `bake.texture.bake_failed` | A texture bake failed (including `flat_ao` and `channel_delta_exceeded`). | Read `blender-bake.log` and fix the material it names, then rerun. |
+| `bake.misnamed_image_datablocks` | An already-baked PBR material references image datablocks that do not match `T_<Name>_<Part>_{BC,N,ORM}`. | Rename and pack the datablocks to contract names, or rerun with CLI `--rename-only` (or `rename_only: true` in batch JSON / `FinalizeRequest` / `bake_asset`). |
 | `variants.<code>` | Variant generation failed. The code names the cause. | Read the message, fix the mesh or material it names, then rerun. |
 | `godot.not_found` | No Godot binary at `GODOT_BIN`, `godot` on `PATH`, or `/Applications/Godot.app`. | Install Godot 4 (latest stable) or set `GODOT_BIN` to its executable. |
 | `import_godot.project_missing` | No `project.godot` at or above `export_root`. | Run `/onboard-consumer` to create `game/project.godot`, or pass an export root inside the Godot project (`game/assets`). |

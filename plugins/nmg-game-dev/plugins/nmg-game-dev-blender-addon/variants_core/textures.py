@@ -8,11 +8,8 @@ from pathlib import Path
 
 import bpy
 
+from ..utils.materials import ALLOWED_UPSTREAM as _ALLOWED_UPSTREAM
 from .errors import VariantError
-
-# Nodes allowed upstream of the Principled BSDF: sampled images, the normal map and
-# channel split that feed ORM, the UV Map node that drives image sampling, and reroutes.
-_ALLOWED_UPSTREAM = frozenset({"TEX_IMAGE", "NORMAL_MAP", "SEPARATE_COLOR", "UVMAP", "REROUTE"})
 
 
 def check_baked_material(material: bpy.types.Material) -> None:

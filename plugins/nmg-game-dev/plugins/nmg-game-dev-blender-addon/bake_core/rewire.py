@@ -16,9 +16,10 @@ from pathlib import Path
 import bpy
 
 from ..contract_core.texel import TRIM_ATLAS_PROPERTY
+from ..utils.materials import CONTRACT_TEXTURE_RE as _CONTRACT_TEXTURE
+from ..utils.materials import contract_texture_name
 
 _NUMBER_SUFFIX = re.compile(r"\.\d+$")
-_CONTRACT_TEXTURE = re.compile(r"T_[A-Za-z0-9]+_[A-Za-z0-9]+_(?:BC|N|ORM)")
 
 
 def part_names(sources: Sequence[bpy.types.Material], asset: str, merged: bool) -> list[str]:
@@ -54,6 +55,53 @@ def build_material(
     A trim-atlas source keeps its marker (nmg_trim_atlas), so the baked material stays exempt from
     the per-slot texel density check (contract section 6).
     """
+    images = {
+        "BC": _load_contract_image(contract_texture_name(asset, part, "BC"), paths["BC"], "sRGB"),
+        "ORM": _load_contract_image(
+            contract_texture_name(asset, part, "ORM"), paths["ORM"], "Non-Color"
+        ),
+        "N": _load_contract_image(contract_texture_name(asset, part, "N"), paths["N"], "Non-Color"),
+    }
+    return _wire_contract_material(name, images, trim_atlas=trim_atlas)
+
+
+def rename_and_wire(
+    name: str,
+    asset: str,
+    part: str,
+    channel_images: dict[str, bpy.types.Image],
+    *,
+    trim_atlas: bool = False,
+) -> bpy.types.Material:
+    """Rename and pack existing PBR image datablocks to contract names and wire a new material.
+
+    Preserves source pixel values without re-baking or reloading through color management (#387).
+    """
+    colorspaces = {"BC": "sRGB", "N": "Non-Color", "ORM": "Non-Color"}
+    renamed: dict[str, bpy.types.Image] = {}
+    for kind in ("BC", "ORM", "N"):
+        image = channel_images[kind]
+        target_name = contract_texture_name(asset, part, kind)
+        if image.name != target_name:
+            _free_contract_name(target_name)
+            image.name = target_name
+        # Pack before touching colorspace_settings: on Blender 5.3+, assigning colorspace_settings
+        # clears is_dirty on GENERATED images and makes a subsequent image.pack() a silent no-op.
+        if not image.packed_file:
+            image.pack()
+        target_cs = colorspaces[kind]
+        if image.colorspace_settings.name != target_cs:
+            image.colorspace_settings.name = target_cs
+        renamed[kind] = image
+    return _wire_contract_material(name, renamed, trim_atlas=trim_atlas)
+
+
+def _wire_contract_material(
+    name: str,
+    images: dict[str, bpy.types.Image],
+    *,
+    trim_atlas: bool = False,
+) -> bpy.types.Material:
     material = bpy.data.materials.new(name)
     if trim_atlas:
         material[TRIM_ATLAS_PROPERTY] = True
@@ -63,17 +111,17 @@ def build_material(
     links = tree.links
     bsdf = next(node for node in nodes if node.type == "BSDF_PRINCIPLED")
 
-    base = _image_node(tree, f"T_{asset}_{part}_BC", paths["BC"], "sRGB")
-    orm = _image_node(tree, f"T_{asset}_{part}_ORM", paths["ORM"], "Non-Color")
-    normal = _image_node(tree, f"T_{asset}_{part}_N", paths["N"], "Non-Color")
+    base = _bind_image_node(tree, images["BC"])
+    orm = _bind_image_node(tree, images["ORM"])
+    normal = _bind_image_node(tree, images["N"])
     split = nodes.new("ShaderNodeSeparateColor")
     normal_map = nodes.new("ShaderNodeNormalMap")
     normal_map.uv_map = "UVMap"
     uv = nodes.new("ShaderNodeUVMap")
     uv.uv_map = "UVMap"
 
-    for image in (base, orm, normal):
-        links.new(uv.outputs["UV"], image.inputs["Vector"])
+    for image_node in (base, orm, normal):
+        links.new(uv.outputs["UV"], image_node.inputs["Vector"])
     links.new(base.outputs["Color"], bsdf.inputs["Base Color"])
     links.new(orm.outputs["Color"], split.inputs["Color"])
     links.new(split.outputs["Green"], bsdf.inputs["Roughness"])
@@ -152,12 +200,16 @@ def _free_contract_name(name: str) -> None:
     holder.name = free
 
 
-def _image_node(tree: bpy.types.NodeTree, name: str, path: Path, colorspace: str) -> bpy.types.Node:
+def _load_contract_image(name: str, path: Path, colorspace: str) -> bpy.types.Image:
     _free_contract_name(name)
     image = bpy.data.images.load(str(path), check_existing=False)
     image.name = name
     image.colorspace_settings.name = colorspace
+    return image
+
+
+def _bind_image_node(tree: bpy.types.NodeTree, image: bpy.types.Image) -> bpy.types.Node:
     node = tree.nodes.new("ShaderNodeTexImage")
     node.image = image
-    node.label = name
+    node.label = image.name
     return node

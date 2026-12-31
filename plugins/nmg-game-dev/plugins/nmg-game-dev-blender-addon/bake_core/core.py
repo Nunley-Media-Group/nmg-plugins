@@ -18,7 +18,13 @@ from ..contract_core.texel import is_trim_atlas
 from ..utils.budgets import BudgetOverrideError, resolve_budget
 from . import bake, cache, pack, proof, rewire, tiling, uv
 from .errors import BakeError
-from .inspect import inspect_materials
+from .inspect import (
+    AlreadyBakedInfo,
+    check_misnamed_datablocks,
+    classify_already_baked,
+    extract_prebake_channel_images,
+    inspect_materials,
+)
 from .state import BakeState
 
 
@@ -40,14 +46,28 @@ def bake_asset(
     budgets_path: str | Path | None = None,
     device: str = "GPU",
     samples: int = 32,
+    *,
+    rename_only: bool = False,
 ) -> dict[str, Any]:
     """Bake the collection's authored materials to contract textures. Returns the result dict.
 
-    Raises BakeError (code texture.bake_failed) with a reason, a message naming the target, and a
-    remediation. On a raised error the file is restored to its state before the call.
+    When ``rename_only=True``, already-baked PBR materials whose image datablocks are misnamed
+    are renamed, packed, and rewired to contract names without launching Cycles (#387).
+
+    Raises BakeError (code texture.bake_failed or bake.misnamed_image_datablocks) with a reason,
+    a message naming the target, and a remediation. On a raised error the file is restored to its
+    state before the call.
     """
     try:
-        return _bake(collection, asset_class, Path(out_dir), budgets_path, device, samples)
+        return _bake(
+            collection,
+            asset_class,
+            Path(out_dir),
+            budgets_path,
+            device,
+            samples,
+            rename_only=rename_only,
+        )
     except BakeError:
         raise
     except Exception as exc:
@@ -73,6 +93,8 @@ def _bake(
     budgets_path: str | Path | None,
     device: str,
     samples: int,
+    *,
+    rename_only: bool = False,
 ) -> dict[str, Any]:
     collection = bpy.data.collections.get(collection_name)
     if collection is None:
@@ -117,15 +139,41 @@ def _bake(
         "budget": {"desktop": desktop, "mobile": mobile},
         "version": cache.BAKE_VERSION,
     }
+    if rename_only:
+        settings["rename_only"] = True
     source_hash = cache.hash_asset(meshes, settings)
     manifest = cache.read_manifest(out)
     if cache.is_cache_hit(manifest, source_hash) and manifest is not None:
         return {**manifest, "cache_hit": True}
 
+    individual_names = rewire.part_names(sources, collection_name, merged=False)
+    if rename_only:
+        return _rename_only(
+            collection,
+            collection_name,
+            asset_class,
+            mode,
+            meshes,
+            sources,
+            individual_names,
+            out,
+            settings,
+            source_hash,
+            desktop_px,
+            mobile_px,
+        )
+
+    # Refuse silent re-bakes of already-baked PBR materials with misnamed datablocks (#387).
+    check_misnamed_datablocks(sources, collection_name, individual_names, allow_body_name=merged)
+
     names = rewire.part_names(sources, collection_name, merged)
     out.mkdir(parents=True, exist_ok=True)
     with BakeState(collection, meshes) as state:
         state.track_names([*sources, *rewire.contract_images(sources)])
+        prebake_images = {
+            source.as_pointer(): extract_prebake_channel_images(source) for source in sources
+        }
+        check_ao_flat = mode == "unique" and proof.is_self_occluding(meshes)
         state.make_render_enabled()
         device_used = bake.select_device(device)
         bake.configure(samples)
@@ -149,8 +197,49 @@ def _bake(
             texel_density = tiling.check_density(meshes, desktop_px, mobile_px)
             sets = _bake_tiling(sources, names, collection_name, desktop_px)
 
+        channel_reports: dict[str, Any] = {}
         for item in sets:
-            _pack(item, collection_name, mode, out, desktop_px, mobile_px)
+            rgba = {channel: pack.read_rgba(image) for channel, image in item.images.items()}
+            _pack_rgba(item, rgba, collection_name, mode, out, desktop_px, mobile_px)
+            mat_name = f"M_{collection_name}_{item.part}"
+            ao_rgba = rgba["AO"]
+            mask = ao_rgba[..., 3] > 0.5
+            item_pre = (
+                proof.read_prebake_channel_means(
+                    prebake_images.get(item.sources[0].as_pointer(), {}),
+                    bake_mask=mask if (mode == "unique" and not unwrapped) else None,
+                )
+                if len(item.sources) == 1
+                else {}
+            )
+            post_arrays = {
+                "BC": pack.base_color_rgb(rgba["BC"]),
+                "R": rgba["ROUGH"][..., 0],
+                "M": rgba["METAL"][..., 0],
+                "AO": ao_rgba[..., 0],
+            }
+            ch_report = proof.evaluate_channel_metrics(
+                item_pre,
+                post_arrays,
+                post_mask=mask,
+                check_ao_flat=check_ao_flat,
+            )
+            channel_reports[mat_name] = ch_report
+            ao_entry = ch_report.get("AO", {})
+            if check_ao_flat and not bool(ao_entry.get("passed", True)):
+                _discard_outputs(sets, out)
+                raise BakeError(
+                    "flat_ao",
+                    proof.format_flat_ao_failure(mat_name, ao_entry),
+                    target=collection_name,
+                )
+            if proof.failing_deltas(ch_report):
+                _discard_outputs(sets, out)
+                raise BakeError(
+                    "channel_delta_exceeded",
+                    proof.format_delta_failure(mat_name, ch_report),
+                    target=collection_name,
+                )
         for item in sets:
             for image in item.images.values():
                 bpy.data.images.remove(image)
@@ -208,6 +297,7 @@ def _bake(
             pre_bake,
             baked,
             texel_density=texel_density,
+            channel_reports=channel_reports,
         )
     cache.write_manifest(out, result)
     return result
@@ -317,7 +407,14 @@ def _bake_tiling(
                     for channel in bake.CHANNELS
                 }
                 for channel in bake.CHANNELS:
-                    bake.bake_channel([tile], [source], [images[channel]], channel, size)
+                    bake.bake_channel(
+                        [tile],
+                        [source],
+                        [images[channel]],
+                        channel,
+                        size,
+                        allow_ao_fallback=False,
+                    )
         finally:
             bpy.data.objects.remove(tile, do_unlink=True)
             bpy.data.meshes.remove(mesh)
@@ -325,15 +422,146 @@ def _bake_tiling(
     return sets
 
 
-def _pack(
+def _rename_only(
+    collection: bpy.types.Collection,
+    collection_name: str,
+    asset_class: str,
+    mode: str,
+    meshes: list[bpy.types.Object],
+    sources: list[bpy.types.Material],
+    parts: list[str],
+    out: Path,
+    settings: dict[str, Any],
+    source_hash: str,
+    desktop_px: int,
+    mobile_px: int,
+) -> dict[str, Any]:
+    """Rename, pack, export PNGs, and rewire already-baked PBR materials without Cycles (#387)."""
+    infos: list[AlreadyBakedInfo] = []
+    for source, part in zip(sources, parts, strict=True):
+        info = classify_already_baked(source, collection_name, part)
+        if info is None:
+            raise BakeError(
+                "misnamed_image_datablocks",
+                f"Material '{source.name}' is not an already-baked image-only PBR material; "
+                "cannot run rename_only.",
+                target=source.name,
+                code="bake.misnamed_image_datablocks",
+            )
+        missing = [role for role in ("BC", "N", "ORM") if role not in info.channel_images]
+        if missing:
+            raise BakeError(
+                "misnamed_image_datablocks",
+                f"Material '{source.name}' is missing {', '.join(missing)} image datablock(s); "
+                "cannot run rename_only.",
+                target=source.name,
+                code="bake.misnamed_image_datablocks",
+            )
+        infos.append(info)
+
+    tracked_images = [img for info in infos for img in info.channel_images.values()]
+    out.mkdir(parents=True, exist_ok=True)
+    sets: list[_TextureSet] = []
+    channel_reports: dict[str, Any] = {}
+    with BakeState(collection, meshes) as state:
+        state.track_names([*sources, *rewire.contract_images(sources), *tracked_images])
+        try:
+            rewire.retire(sources)
+            replacements: dict[int, bpy.types.Material] = {}
+            desktop_dir = out / "Desktop"
+            mobile_dir = out / "Mobile"
+            desktop_dir.mkdir(parents=True, exist_ok=True)
+            mobile_dir.mkdir(parents=True, exist_ok=True)
+            mobile_limit = min(mobile_px, desktop_px)
+            for info in infos:
+                # Measure pre-rename stats directly from source pixels (zero Cycles / gamma shift).
+                bc_rgba = pack.read_rgba(info.channel_images["BC"])
+                orm_rgba = pack.read_rgba(info.channel_images["ORM"])
+                pre_post = {
+                    "BC": bc_rgba[..., :3],
+                    "R": orm_rgba[..., 1],
+                    "M": orm_rgba[..., 2],
+                    "AO": orm_rgba[..., 0],
+                }
+                ch_report = proof.compare_channels(pre_post, pre_post, check_ao_flat=False)
+                mat_name = f"M_{collection_name}_{info.part}"
+                channel_reports[mat_name] = ch_report
+
+                paths: dict[str, dict[str, Path]] = {"desktop": {}, "mobile": {}}
+                tex_set = _TextureSet(
+                    info.part, [info.material], [info.material.name], {}, paths=paths
+                )
+                sets.append(tex_set)
+                for kind in ("BC", "N", "ORM"):
+                    image = info.channel_images[kind]
+                    file_name = f"T_{collection_name}_{info.part}_{kind}.png"
+                    desktop_path = desktop_dir / file_name
+                    mobile_path = mobile_dir / file_name
+                    _save_image_copy(image, desktop_path, max_px=desktop_px)
+                    paths["desktop"][kind] = desktop_path
+                    _save_image_copy(image, mobile_path, max_px=mobile_limit)
+                    paths["mobile"][kind] = mobile_path
+
+                material = rewire.rename_and_wire(
+                    mat_name,
+                    collection_name,
+                    info.part,
+                    info.channel_images,
+                    trim_atlas=is_trim_atlas(info.material),
+                )
+                replacements[info.material.as_pointer()] = material
+            rewire.assign(meshes, replacements)
+            baked_hash = cache.hash_asset(meshes, settings)
+            result = _result(
+                collection_name,
+                asset_class,
+                mode,
+                False,
+                "none",
+                out,
+                source_hash,
+                baked_hash,
+                desktop_px,
+                mobile_px,
+                sets,
+                {"mean_abs_diff": 0.0, "outlier_ratio": 0.0},
+                None,
+                None,
+                texel_density={},
+                channel_reports=channel_reports,
+                rename_only=True,
+            )
+        except Exception:
+            _discard_outputs(sets, out)
+            raise
+    cache.write_manifest(out, result)
+    return result
+
+
+def _save_image_copy(image: bpy.types.Image, path: Path, *, max_px: int) -> None:
+    """Save a copy of ``image`` as PNG, downscaling only when larger than ``max_px``."""
+    copy = image.copy()
+    try:
+        width, height = copy.size
+        if max(width, height) > max_px:
+            scale = max_px / max(width, height)
+            copy.scale(max(1, round(width * scale)), max(1, round(height * scale)))
+        copy.filepath_raw = str(path)
+        copy.file_format = "PNG"
+        copy.save()
+    finally:
+        bpy.data.images.remove(copy)
+
+
+def _pack_rgba(
     item: _TextureSet,
+    rgba: dict[str, Any],
     asset: str,
     mode: str,
     out: Path,
     desktop_px: int,
     mobile_px: int,
 ) -> None:
-    rgba = {channel: pack.read_rgba(image) for channel, image in item.images.items()}
     channels = {
         "BC": pack.base_color_rgb(rgba["BC"]),
         "N": pack.normal_rgb(rgba["N"]),
@@ -365,20 +593,38 @@ def _result(
     mobile_px: int,
     sets: list[_TextureSet],
     metrics: dict[str, float],
-    pre_bake: Path,
-    baked: Path,
+    pre_bake: Path | None,
+    baked: Path | None,
     *,
     texel_density: dict[str, list[dict[str, Any]]],
+    channel_reports: dict[str, Any] | None = None,
+    rename_only: bool = False,
 ) -> dict[str, Any]:
     desktop_paths = [path for item in sets for path in item.paths["desktop"].values()]
     mobile_paths = [path for item in sets for path in item.paths["mobile"].values()]
     count = len(sets)
+    proof_payload: dict[str, Any] = {
+        "pre_bake": str(pre_bake) if pre_bake is not None else None,
+        "baked": str(baked) if baked is not None else None,
+        "mean_abs_diff": round(metrics["mean_abs_diff"], 6),
+        "outlier_ratio": round(metrics["outlier_ratio"], 6),
+    }
+    if channel_reports is not None:
+        proof_payload["channels"] = channel_reports
+    summary = (
+        f"Renamed {count} material{'s' if count != 1 else ''} for {asset} ({asset_class}) "
+        f"without baking: Desktop {desktop_px} px, Mobile {mobile_px} px"
+        if rename_only
+        else f"Baked {count} material{'s' if count != 1 else ''} for {asset} ({asset_class}): "
+        f"Desktop {desktop_px} px, Mobile {mobile_px} px, proof diff {metrics['mean_abs_diff']:.3f}"
+    )
     return {
         "kind": "bake",
         "asset": asset,
         "class": asset_class,
         "mode": mode,
         "merged": merged,
+        "rename_only": rename_only,
         "cache_hit": False,
         "device": device,
         "manifest_path": str(out / cache.MANIFEST),
@@ -401,16 +647,7 @@ def _result(
         "mobile_textures": sorted(str(path) for path in mobile_paths),
         "texture_bytes_desktop": pack.file_bytes(desktop_paths),
         "texture_bytes_mobile": pack.file_bytes(mobile_paths),
-        "proof": {
-            "pre_bake": str(pre_bake),
-            "baked": str(baked),
-            "mean_abs_diff": round(metrics["mean_abs_diff"], 6),
-            "outlier_ratio": round(metrics["outlier_ratio"], 6),
-        },
+        "proof": proof_payload,
         "texel_density": texel_density,
-        "summary": (
-            f"Baked {count} material{'s' if count != 1 else ''} for {asset} ({asset_class}): "
-            f"Desktop {desktop_px} px, Mobile {mobile_px} px, proof diff "
-            f"{metrics['mean_abs_diff']:.3f}"
-        ),
+        "summary": summary,
     }

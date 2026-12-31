@@ -8,12 +8,57 @@ afterward. Framing comes from the pre-bake geometry, so both renders use the sam
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import bmesh
 import bpy
 import numpy as np
 from mathutils import Vector
+
+from . import pack
+from .channel_proof import (
+    AO_FLAT_MEAN,
+    AO_FLAT_STD,
+    CHANNEL_TOLERANCES,
+    channel_stats,
+    compare_channels,
+    evaluate_channel_metrics,
+    failing_deltas,
+    format_delta_failure,
+    format_flat_ao_failure,
+    is_flat_ao,
+)
+
+__all__ = [
+    "AO_FLAT_MEAN",
+    "AO_FLAT_STD",
+    "CHANNEL_TOLERANCES",
+    "ELEVATION",
+    "FOCAL_MM",
+    "MARGIN",
+    "MEAN_TOLERANCE",
+    "OUTLIER_DELTA",
+    "OUTLIER_TOLERANCE",
+    "PROOF_SCENE",
+    "RESOLUTION",
+    "SAMPLES",
+    "SENSOR_MM",
+    "channel_stats",
+    "compare",
+    "compare_channels",
+    "evaluate_channel_metrics",
+    "failing_deltas",
+    "format_delta_failure",
+    "format_flat_ao_failure",
+    "frame_for",
+    "is_flat_ao",
+    "is_self_occluding",
+    "read_prebake_channel_means",
+    "render_three_quarter",
+    "within_tolerance",
+]
 
 PROOF_SCENE = "__nmg_bake_proof"
 RESOLUTION = 512
@@ -100,6 +145,90 @@ def within_tolerance(metrics: dict[str, float]) -> bool:
     return (
         metrics["mean_abs_diff"] <= MEAN_TOLERANCE and metrics["outlier_ratio"] <= OUTLIER_TOLERANCE
     )
+
+
+def read_prebake_channel_means(
+    images: Mapping[str, tuple[bpy.types.Image, int | None]],
+    *,
+    bake_mask: np.ndarray | None = None,
+) -> dict[str, float]:
+    """Compute pre-bake channel means from image-backed PBR inputs in post-bake encoding space.
+
+    For ``BC``: byte sRGB images expose sRGB-encoded values via ``image.pixels``, whereas float
+    images expose linear values that Cycles bakes linearly and ``pack.base_color_rgb`` re-encodes
+    to sRGB. Normalizing ``BC`` to sRGB avoids false gamma deltas against baked output.
+
+    When ``bake_mask`` matches the source image dimensions (unchanged UV layout), the intersection
+    with the source alpha mask excludes opaque unbaked atlas gutters so pre/post means compare
+    the exact same UV island pixels.
+    """
+    means: dict[str, float] = {}
+    for channel, (image, component) in images.items():
+        rgba = pack.read_rgba(image)
+        alpha_mask = rgba[..., 3] > 0.5
+        if bake_mask is not None and bake_mask.shape == rgba.shape[:2]:
+            mask = alpha_mask & bake_mask
+        else:
+            mask = alpha_mask
+        if not mask.any():
+            continue
+        if component is None:
+            rgb = rgba[..., :3]
+            if image.is_float or image.colorspace_settings.name != "sRGB":
+                rgb = pack.srgb_encode(rgb)
+            means[channel] = channel_stats(rgb, mask=mask)["mean"]
+        else:
+            means[channel] = channel_stats(rgba[..., component], mask=mask)["mean"]
+    return means
+
+
+def is_self_occluding(meshes: Sequence[bpy.types.Object], *, eps: float = 1e-4) -> bool:
+    """True when ``meshes`` form a non-flat 3D asset capable of ambient self-occlusion.
+
+    Flat 2D planes/sheets (smallest world-space bounding-box extent <= ``eps``) and strictly
+    convex single closed meshes (like an isolated cube) have no self-occlusion, so uniform 1.0
+    AO on them is physically valid and must not trigger the flat-AO gate.
+    """
+    corners: list[Vector] = []
+    for obj in meshes:
+        corners.extend(obj.matrix_world @ Vector(corner) for corner in obj.bound_box)
+    if not corners:
+        return False
+    extents = [max(c[axis] for c in corners) - min(c[axis] for c in corners) for axis in range(3)]
+    if min(extents) <= eps:
+        return False
+    if len(meshes) > 1:
+        return True
+    mesh_data = meshes[0].data
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(mesh_data)
+        bm.normal_update()
+        bm.faces.ensure_lookup_table()
+        # Any concave dihedral edge means a neighboring face lies in front of a face plane.
+        for edge in bm.edges:
+            if len(edge.link_faces) == 2:
+                f0, f1 = edge.link_faces
+                delta = f1.calc_center_median() - f0.calc_center_median()
+                if delta.dot(f0.normal) > eps:
+                    return True
+        # Multiple disconnected components in one mesh can occlude one another.
+        if len(bm.faces) > 1:
+            visited: set[int] = set()
+            stack = [bm.faces[0]]
+            visited.add(bm.faces[0].index)
+            while stack:
+                face = stack.pop()
+                for edge in face.edges:
+                    for neighbor in edge.link_faces:
+                        if neighbor.index not in visited:
+                            visited.add(neighbor.index)
+                            stack.append(neighbor)
+            if len(visited) < len(bm.faces):
+                return True
+    finally:
+        bm.free()
+    return False
 
 
 def _load(path: Path) -> np.ndarray:
