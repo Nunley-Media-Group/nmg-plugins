@@ -50,6 +50,18 @@ RULES: Final[dict[str, str]] = {
         "direction is consistent. Delete the faces at the reported seam edges and rebuild that "
         "join, or let finalize cleanup delete them."
     ),
+    "geometry.shredded_mesh": (
+        "Close holes or weld split edges so the welded open boundary-edge ratio is at most 5% "
+        "(warning above 2%). If this mesh is intentionally an open sheet (foliage card, decal, "
+        "ground sheet), set the custom property nmg_open_sheet = True on the object or on all "
+        "assigned materials (contract section 3)."
+    ),
+    "geometry.unexpected_color_attribute": (
+        "Remove unreferenced vertex color attributes from non-terrain meshes (or run Desktop "
+        "cleanup) so stray COLOR_0/COLOR_1 attributes do not ship in the exported GLB. Only color "
+        "attributes sampled by ShaderNodeVertexColor or ShaderNodeAttribute are kept "
+        "(contract section 3)."
+    ),
     "uv.single_map": "Keep exactly one UV map on every mesh, named UVMap (contract section 4).",
     "uv.overlap": (
         "Unwrap so UV islands do not overlap; environment pieces use the tiling mode instead "
@@ -182,19 +194,21 @@ def build_report(
     kind: str,
     asset: str,
     asset_class: str,
-    findings: list[dict[str, str]],
+    findings: list[dict[str, Any]],
     snapshot: dict[str, Any],
     extra: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Assemble the shared report shape; passed is true exactly when there are no findings.
+    """Assemble the shared report shape; passed is true when no blocking findings remain.
 
+    Findings with ``severity == "warning"`` are reported without failing ``passed``.
     ``extra`` holds class-specific keys, such as the terrain object (#154), merged into the report.
     """
+    blocking = [item for item in findings if item.get("severity") != "warning"]
     report: dict[str, Any] = {
         "kind": kind,
         "asset": asset,
         "class": asset_class,
-        "passed": not findings,
+        "passed": not blocking,
         "findings": findings,
         "snapshot": snapshot,
     }

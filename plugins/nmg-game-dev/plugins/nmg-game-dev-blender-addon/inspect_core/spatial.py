@@ -21,7 +21,7 @@ import bpy
 from mathutils import Vector, geometry
 from mathutils.bvhtree import BVHTree
 
-from ..contract_core.geometry import geometry_findings
+from ..contract_core.geometry import geometry_findings, is_open_sheet
 from ..contract_core.report import ContractError
 from ..contract_core.validate import triangle_count
 from ..utils.budgets import (
@@ -161,7 +161,7 @@ def inspect_asset(
     for obj in sorted(source.all_objects, key=lambda item: item.name):
         if obj.type != "MESH":
             continue
-        part = _measure(obj, depsgraph)
+        part = _measure(obj, depsgraph, asset_class=asset_class)
         if part is not None:
             measured.append(part)
 
@@ -197,7 +197,12 @@ def inspect_asset(
     }
 
 
-def _measure(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> _Part | None:
+def _measure(
+    obj: bpy.types.Object,
+    depsgraph: bpy.types.Depsgraph,
+    *,
+    asset_class: str | None = None,
+) -> _Part | None:
     """Measure one mesh object from an evaluated copy; None when it has no vertices."""
     eval_obj = obj.evaluated_get(depsgraph)
     copy = bpy.data.meshes.new_from_object(
@@ -225,7 +230,12 @@ def _measure(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> _Part | N
             tri_count=triangle_count(copy),
             non_manifold=non_manifold,
             geometry=geometry_findings(
-                obj.name, copy, eval_obj.matrix_world, [group.name for group in obj.vertex_groups]
+                obj.name,
+                copy,
+                eval_obj.matrix_world,
+                [group.name for group in obj.vertex_groups],
+                asset_class=asset_class,
+                open_sheet=is_open_sheet(obj, copy),
             ),
             lo=lo,
             hi=hi,
