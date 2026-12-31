@@ -68,6 +68,7 @@ def finalize_asset(
     blend: str | None = None,
     budgets_path: str | None = None,
     material_variants_path: str | None = None,
+    collision: str | None = None,
     force: bool = False,
     wait_seconds: float = 0,
     requests: list[dict[str, Any]] | None = None,
@@ -100,6 +101,7 @@ def finalize_asset(
             "export_root": export_root,
             "blend": blend,
             "budgets_path": budgets_path,
+            "collision": collision,
         }
         try:
             batch = build_batch(requests, defaults=defaults)
@@ -133,6 +135,7 @@ def finalize_asset(
             budgets_path,
             material_variants_path,
             compatible_with,
+            collision,
         )
     except _InvalidRequestError as error:
         return {"error": error.payload}
@@ -159,6 +162,7 @@ def run_finalize_step(
     blend: str | None = None,
     budgets_path: str | None = None,
     material_variants_path: str | None = None,
+    collision: str | None = None,
     force: bool = False,
     wait_seconds: float = 0,
     wait_for_lock: bool = False,
@@ -179,6 +183,7 @@ def run_finalize_step(
             budgets_path,
             material_variants_path,
             compatible_with,
+            collision,
         )
     except PipelineError as error:
         return {"error": error_dict(error)}
@@ -450,6 +455,7 @@ def _request(
     budgets_path: str | None,
     material_variants_path: str | None = None,
     compatible_with: list[str] | None = None,
+    collision: object | None = None,
 ) -> FinalizeRequest:
     try:
         return build_request(
@@ -461,6 +467,7 @@ def _request(
             budgets_path=budgets_path,
             material_variants_path=material_variants_path,
             compatible_with=compatible_with or (),
+            collision=collision,
         )
     except MissingArgumentError as error:
         raise _InvalidRequestError(error.payload()) from error
@@ -473,7 +480,8 @@ def _request(
                 "message": f"The finalize arguments are invalid: {error.errors()[0]['msg']}",
                 "remediation": "Use a PascalCase collection and category, a valid asset_class "
                 "(small_prop, standard_prop, hero_prop, character, environment_piece, "
-                "terrain), and an export_root directory.",
+                "terrain), an optional collision policy (none, convex, trimesh), and an "
+                "export_root directory.",
                 "stage": "finalize",
             }
         ) from error

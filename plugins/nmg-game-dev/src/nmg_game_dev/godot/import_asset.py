@@ -24,9 +24,11 @@ from typing import Any, Final, NoReturn, cast
 from nmg_game_dev.pipeline.errors import PipelineError
 
 from .collision import (
-    collision_rule_for,
     glb_mesh_paths,
     godot_node_name,
+    parse_collision_policy,
+    resolve_collision_rule,
+    resolve_effective_collision_policy,
     verify_collision,
     write_collision_settings,
 )
@@ -60,6 +62,9 @@ def import_variants(
     variant_dirs: Mapping[str, Path],
     sidecar: Mapping[str, Any] | None = None,
     asset_class: str | None = None,
+    collision_override: object | None = None,
+    budgets_path: Path | None = None,
+    asset_key: str | None = None,
     timeout: float | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Import and verify both variants.
@@ -71,14 +76,20 @@ def import_variants(
     ``sidecar`` is the parsed ``nmg-variants.json`` (its ``material_variants`` lists are used).
     ``asset_class`` selects the per-class collision rule; when omitted, it is read from
     ``sidecar["class"]`` or the variant ``nmg-asset.json``.
+    ``collision_override`` (``"none"``, ``"convex"``, or ``"trimesh"``) overrides the collision
+    policy with precedence: ``collision_override`` > ``sidecar`` / ``nmg-asset.json`` >
+    ``budgets_path`` ``assets`` map > class default.
     """
     expected: dict[str, list[dict[str, Any]]] = {}
     planned: dict[str, list[tuple[Path, str]]] = {}
     classes: dict[str, str | None] = {}
+    variant_collisions: dict[str, str | None] = {}
     expected_textures: dict[str, dict[str, dict[str, str]]] = {}
     for variant in VARIANTS:
         folder = variant_dirs[variant]
-        expected[variant], classes[variant] = _expected_variant(folder / ASSET_SIDECAR, variant)
+        expected[variant], classes[variant], variant_collisions[variant] = _expected_variant(
+            folder / ASSET_SIDECAR, variant
+        )
         glb = folder / f"{name}.glb"
         if not glb.is_file():
             raise PipelineError(
@@ -92,7 +103,16 @@ def import_variants(
             project, folder, name, sidecar_entries(sidecar or {}, variant)
         )
     resolved_class = _resolve_asset_class(asset_class, sidecar, classes)
-    rule = collision_rule_for(resolved_class)
+    effective_collision = resolve_effective_collision_policy(
+        explicit=collision_override,
+        sidecar=sidecar,
+        desktop_policy=variant_collisions.get("Desktop"),
+        mobile_policy=variant_collisions.get("Mobile"),
+        budgets_path=budgets_path,
+        asset_key=asset_key or _infer_asset_key(name, sidecar, variant_dirs),
+        stage=_STAGE,
+    )
+    rule = resolve_collision_rule(resolved_class, effective_collision)
     # Both variants are valid: only now does anything in the project change.
     removed = {
         variant: remove_extracted_copies(project, variant_dirs[variant], f"{name}.glb")
@@ -193,7 +213,9 @@ def compare_meshes(
                 _mismatch(variant, mesh_name, f"bounds.{corner}", want_corner, got_corner)
 
 
-def _expected_variant(path: Path, variant: str) -> tuple[list[dict[str, Any]], str | None]:
+def _expected_variant(
+    path: Path, variant: str
+) -> tuple[list[dict[str, Any]], str | None, str | None]:
     try:
         data: Any = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -214,7 +236,28 @@ def _expected_variant(path: Path, variant: str) -> tuple[list[dict[str, Any]], s
         )
     raw_class = data.get("class") if isinstance(data, dict) else None
     asset_class = raw_class if isinstance(raw_class, str) and raw_class else None
-    return [_mesh_record(item, f"{path}") for item in cast(list[object], meshes)], asset_class
+    collision: str | None = None
+    if isinstance(data, dict) and "collision" in data:
+        collision = parse_collision_policy(data["collision"], source=str(path))
+    return (
+        [_mesh_record(item, f"{path}") for item in cast(list[object], meshes)],
+        asset_class,
+        collision,
+    )
+
+
+def _infer_asset_key(
+    name: str,
+    sidecar: Mapping[str, Any] | None,
+    variant_dirs: Mapping[str, Path],
+) -> str:
+    if sidecar is not None:
+        raw_category = sidecar.get("category")
+        if isinstance(raw_category, str) and raw_category:
+            return f"{raw_category}/{name}"
+    desktop = variant_dirs["Desktop"]
+    category = desktop.parent.parent.name
+    return f"{category}/{name}"
 
 
 def _resolve_asset_class(

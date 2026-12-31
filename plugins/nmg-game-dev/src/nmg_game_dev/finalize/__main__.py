@@ -201,6 +201,10 @@ def _add_asset_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--budgets", help="Budget overrides file. Defaults to nmg-budgets.json.")
     parser.add_argument("--device", choices=("GPU", "CPU"), help="Bake device. Defaults to GPU.")
     parser.add_argument(
+        "--collision",
+        help="Per-asset collision policy override for mesh assets: none, convex, or trimesh.",
+    )
+    parser.add_argument(
         "--material-variants",
         dest="material_variants",
         help="Material-variants declaration. Defaults to <collection>.material-variants.json "
@@ -316,6 +320,7 @@ def _run_single_command(
             compatible_with=args.compatible_with,
             material_variants_path=args.material_variants,
             rename_only=args.rename_only,
+            collision=args.collision,
         )
     except MissingArgumentError as error:
         return _report_error(error.payload(), args.json, out, err)
@@ -326,8 +331,8 @@ def _run_single_command(
             {
                 "code": "finalize.invalid_request",
                 "message": f"The finalize arguments are invalid: {error.errors()[0]['msg']}",
-                "remediation": "Check --collection and --category (PascalCase), --class, and "
-                "--export-root.",
+                "remediation": "Check --collection and --category (PascalCase), --class, "
+                "--collision (none, convex, trimesh), and --export-root.",
                 "stage": "finalize",
             },
             args.json,
@@ -373,6 +378,7 @@ def _run_batch_command(
         "budgets_path": args.budgets,
         "device": args.device,
         "rename_only": True if args.rename_only else None,
+        "collision": args.collision,
     }
     try:
         entries = (

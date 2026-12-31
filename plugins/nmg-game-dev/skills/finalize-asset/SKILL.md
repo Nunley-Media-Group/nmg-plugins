@@ -29,11 +29,13 @@ there is no editor to open and no live-editor bridge.
    it. Do not guess a category or class.
 2. Call `finalize_asset` with `collection`, `category`, `asset_class`, and `export_root`. In a
    consumer project `export_root` is `game/assets`, inside the Godot project. Add `blend`,
-   `budgets_path`, or `material_variants_path` when they apply. Pass `force: true` only when the
+   `budgets_path`, `material_variants_path`, or `collision` (`"none"`, `"convex"`, or `"trimesh"`
+   to override class-level mesh collision, e.g. for dynamic vehicle pawns or mission-toggled
+   interiors) when they apply. Pass `force: true` only when the
    developer asks to rerun every step. Pass `wait_seconds: 150` so a small asset returns its result in
    the same call.
    To finalize several collections, call `finalize_asset` once with `requests`: a list with one object
-   per collection, each taking the same keys (an entry sets its own `material_variants_path` and `compatible_with`).
+   per collection, each taking the same keys (an entry sets its own `material_variants_path`, `compatible_with`, and `collision`).
    Top-level `category`, `asset_class`, and `export_root` fill in any key an entry leaves out. The collections run one at a time, in the order
    given, under one job lock, so a batch never interleaves with another finalize job. Pass
    `fail_fast: true` only when one failure should skip the rest. By default the other collections still
@@ -163,7 +165,7 @@ returns an empty list.
 - `import_godot.project_missing` → No `project.godot` at or above `export_root`. Run `/onboard-consumer` to create `game/project.godot`, or pass `export_root` `game/assets`.
 - `import_godot.import_failed` → The headless import printed an `ERROR:` line or exited non-zero; the message holds the first error. Fix the file it names, then rerun `import_godot`.
 - `import_godot.mismatch` → A variant's probed mesh names, triangles, material slots, or bounds differ from its `nmg-asset.json`, or a terrain chunk is missing. Rerun with `force: true` so the variant is re-exported and re-imported.
-- `import_godot.collision_mismatch` → A variant is missing a collision shape, has an extra shape, or has the wrong body/shape type for its asset class (`ConcavePolygonShape3D` for `environment_piece`, `ConvexPolygonShape3D` for props, none for `character`). Rerun `import_godot` with `force: true` so the `.glb.import` settings are rewritten and Godot regenerates collision.
+- `import_godot.collision_mismatch` → A variant is missing a collision shape, has an extra shape, or has the wrong body/shape type for its effective collision rule (`ConcavePolygonShape3D` for `environment_piece`/`trimesh`, `ConvexPolygonShape3D` for props/`convex`, none for `character`/`none`). Rerun `import_godot` with `force: true` so the `.glb.import` settings are rewritten and Godot regenerates collision. For dynamic vehicles or toggleable interiors, set `"collision": "none"` in `nmg-budgets.json` (`"assets": {"<Category>/<Name>": {"collision": "none"}}`), sidecars, or the `collision` parameter.
 - `import_godot.terrain_height_mismatch` → A terrain scene's collision or chunk height range differs from the heightfield by more than 5 cm. Rerun with `force: true`. If the mismatch persists, report it; it is not a grid fault.
 - `finalize.clip_rig_mismatch` → An action on the rig carries an `@` suffix that names another rig, such as `Idle@SK_Cop` on `SK_StreetThug`. The message names each action. Nothing was exported. Rename each action to `<Clip>@SK_<Name>` for this rig, or remove the suffix, then rerun.
 - `finalize.clip_name_duplicate` → Two actions on the rig give the same clip name, such as `Idle` and `Idle@SK_StreetThug`. The message names the clip and both actions. Nothing was exported. Keep one action per clip: delete or rename the extra action, then rerun.

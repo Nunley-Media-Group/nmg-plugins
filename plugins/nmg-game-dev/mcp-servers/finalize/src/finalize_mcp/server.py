@@ -48,6 +48,7 @@ def finalize_asset(
     blend: str | None = None,
     budgets_path: str | None = None,
     material_variants_path: str | None = None,
+    collision: str | None = None,
     force: bool = False,
     wait_seconds: float = 0,
     requests: list[dict[str, Any]] | None = None,
@@ -78,6 +79,9 @@ def finalize_asset(
     blend is used when present. In a batch, each request entry sets its own material_variants_path.
     compatible_with lists <Category>/<Name> characters whose skeleton this character's clips may
     also play on; in a batch, each request entry sets its own compatible_with.
+    collision overrides the per-asset collision policy for mesh assets (none, convex, or trimesh);
+    precedence is request > sidecar (nmg-variants.json / nmg-asset.json) > nmg-budgets.json assets
+    map > asset class default.
     """
     return _logged(
         _finalize_asset(
@@ -88,6 +92,7 @@ def finalize_asset(
             blend=blend,
             budgets_path=budgets_path,
             material_variants_path=material_variants_path,
+            collision=collision,
             force=force,
             wait_seconds=wait_seconds,
             requests=requests,
@@ -110,6 +115,7 @@ def run_finalize_step(
     blend: str | None = None,
     budgets_path: str | None = None,
     material_variants_path: str | None = None,
+    collision: str | None = None,
     force: bool = False,
     wait_seconds: float = 0,
     wait_for_lock: bool = False,
@@ -122,6 +128,7 @@ def run_finalize_step(
     The step runs through the same implementation finalize_asset uses. Earlier steps it depends on
     run first, from the cache when they are already there. wait_for_lock and lock_wait_seconds
     behave as they do for finalize_asset. export_root defaults to <project>/game/assets.
+    collision overrides the per-asset collision policy for mesh assets (none, convex, or trimesh).
     """
     return _logged(
         _run_finalize_step(
@@ -133,6 +140,7 @@ def run_finalize_step(
             blend=blend,
             budgets_path=budgets_path,
             material_variants_path=material_variants_path,
+            collision=collision,
             force=force,
             wait_seconds=wait_seconds,
             wait_for_lock=wait_for_lock,

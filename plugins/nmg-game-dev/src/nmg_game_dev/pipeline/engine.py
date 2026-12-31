@@ -155,8 +155,17 @@ def execute(
     )
     chain = ordered_steps(tuple(steps))
     budgets = budget_fingerprint(request.budgets_path, request.asset_class)
+    collision_policy = _effective_collision_policy(request)
     whole_steps = [step for step in chain if not STEPS[step].per_clip]
-    current_settings = {step: settings_hash(step, request, budgets) for step in whole_steps}
+    current_settings = {
+        step: settings_hash(
+            step,
+            request,
+            budgets,
+            collision_policy=collision_policy if step == "import_godot" else None,
+        )
+        for step in whole_steps
+    }
 
     job_dir.mkdir(parents=True, exist_ok=True)
     # The Blender entry reads the request from the job directory, so every run writes it there.
@@ -185,6 +194,7 @@ def execute(
     loaded_back = False
     refused: dict[str, Any] | None = None
     post_hash: str | None = None
+    export_cache_hit = True
 
     for index, step in enumerate(chain):
         spec = STEPS[step]
@@ -220,6 +230,15 @@ def execute(
             if on_step is not None:
                 on_step(clip_result)
             continue
+
+        if step == "import_godot" and "export" in outputs_by_step and not export_cache_hit:
+            # Export rewrote the sidecars; recompute the effective collision policy from them so
+            # toggling request.collision back to None never hashes a stale sidecar override.
+            collision_policy = _effective_collision_policy(request)
+            current_settings["import_godot"] = settings_hash(
+                "import_godot", request, budgets, collision_policy=collision_policy
+            )
+            alias_mode = False
 
         if alias_mode and alias is not None:
             key = str(alias["steps"][step])
@@ -258,6 +277,8 @@ def execute(
 
         if spec.mutates_scene:
             last_blend = Path(str(outputs["blend"]))
+        if step == "export":
+            export_cache_hit = cache_hit
         input_hash = chain_input(asset_hash, produced_hash)
         outputs_by_step[step] = outputs
         result = StepResult(
@@ -489,12 +510,42 @@ def _run_import(run: _Run, outputs_by_step: dict[str, dict[str, Any]]) -> dict[s
             variant_dirs=folders,
             sidecar=sidecar,
             asset_class=request.asset_class,
+            collision_override=request.collision,
+            budgets_path=request.budgets_path,
+            asset_key=f"{request.category}/{request.collection}",
         )
     return {
         "desktop_resource_path": imports["Desktop"]["resource_path"],
         "mobile_resource_path": imports["Mobile"]["resource_path"],
         "imports": imports,
     }
+
+
+def _effective_collision_policy(request: FinalizeRequest) -> str | None:
+    """Resolve effective collision policy for cache keying and fail-fast validation.
+
+    Precedence: request.collision > nmg-variants.json / nmg-asset.json > nmg-budgets.json > None.
+    """
+    if request.asset_class == "terrain":
+        return None
+    from nmg_game_dev.godot.collision import (
+        read_sidecar_collision_policy,
+        resolve_effective_collision_policy,
+    )
+
+    asset_root = request.export_root / request.category / request.collection
+    variants_path = asset_root / "nmg-variants.json"
+    sidecar_policy = read_sidecar_collision_policy(variants_path)
+    sidecar = {"collision": sidecar_policy} if sidecar_policy is not None else None
+    return resolve_effective_collision_policy(
+        explicit=request.collision,
+        sidecar=sidecar,
+        desktop_policy=read_sidecar_collision_policy(asset_root / "Desktop" / "nmg-asset.json"),
+        mobile_policy=read_sidecar_collision_policy(asset_root / "Mobile" / "nmg-asset.json"),
+        budgets_path=request.budgets_path,
+        asset_key=f"{request.category}/{request.collection}",
+        stage="import_godot",
+    )
 
 
 def _read_sidecar(path: Path) -> dict[str, Any]:

@@ -37,6 +37,7 @@ BATCH_ENTRY_KEYS: Final = frozenset(
         "compatible_with",
         "material_variants_path",
         "rename_only",
+        "collision",
     }
 )
 
@@ -152,6 +153,7 @@ def build_request(
     compatible_with: Sequence[str] = (),
     material_variants_path: str | Path | None = None,
     rename_only: bool = False,
+    collision: object | None = None,
     root: str | Path | None = None,
 ) -> FinalizeRequest:
     """Validate the arguments into a ``FinalizeRequest``, defaulting project files.
@@ -189,6 +191,7 @@ def build_request(
             "compatible_with": tuple(compatible_with),
             "material_variants_path": declaration,
             "rename_only": rename_only,
+            "collision": collision,
         }
     )
 
@@ -246,6 +249,7 @@ def _request_from_entry(entry: object, shared: Mapping[str, object]) -> Finalize
             compatible_with=_compatible_with(merged.get("compatible_with")),
             material_variants_path=_optional_str(merged.get("material_variants_path")),
             rename_only=bool(merged.get("rename_only", False)),
+            collision=merged.get("collision"),
         )
     except MissingArgumentError as error:
         raise _EntryError(str(error)) from error

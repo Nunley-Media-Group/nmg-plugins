@@ -7,10 +7,16 @@ so it must not import bpy or use relative imports.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any, Final
 
 BUDGET_ERROR_CODE: Final = "variants.budget_override_invalid"
+ASSETS_KEY: Final = "assets"
+COLLISION_KEY: Final = "collision"
+COLLISION_POLICIES: Final[tuple[str, ...]] = ("none", "convex", "trimesh")
+_ASSET_OVERRIDE_KEYS: Final[tuple[str, ...]] = (COLLISION_KEY,)
+_ASSET_KEY_PATTERN: Final = re.compile(r"^[A-Z][A-Za-z0-9]*/[A-Z][A-Za-z0-9]*$")
 ASSET_CLASSES: Final[tuple[str, ...]] = (
     "small_prop",
     "standard_prop",
@@ -101,7 +107,35 @@ def resolve_budget(
 
 
 def load_overrides(path: Path) -> dict[str, dict[str, Any]]:
-    """Read and validate an nmg-budgets.json file; every class and metric is checked."""
+    """Read and validate an nmg-budgets.json file; every class, metric, and asset entry is checked.
+
+    Returns class-level budget overrides only (excluding the optional ``assets`` section) so
+    existing callers keep their existing mapping shape.
+    """
+    class_overrides, _asset_overrides = _load_file(path)
+    return class_overrides
+
+
+def load_asset_overrides(path: Path) -> dict[str, dict[str, str]]:
+    """Read and validate the optional ``assets`` per-asset overrides section of nmg-budgets.json."""
+    _class_overrides, asset_overrides = _load_file(path)
+    return asset_overrides
+
+
+def resolve_asset_collision(
+    asset_key: str,
+    budgets_path: str | Path | None = None,
+) -> str | None:
+    """Return the per-asset collision policy override for ``<Category>/<Name>``, or ``None``."""
+    if not budgets_path:
+        return None
+    entry = load_asset_overrides(Path(budgets_path)).get(asset_key)
+    if entry is None:
+        return None
+    return entry.get(COLLISION_KEY)
+
+
+def _load_file(path: Path) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, str]]]:
     try:
         raw: Any = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
@@ -123,31 +157,78 @@ def load_overrides(path: Path) -> dict[str, dict[str, Any]]:
         )
 
     overrides: dict[str, dict[str, Any]] = {}
-    for asset_class, metrics in raw.items():
-        if asset_class not in CONTRACT_BUDGETS:
+    asset_overrides: dict[str, dict[str, str]] = {}
+    for key, value in raw.items():
+        if key == ASSETS_KEY:
+            asset_overrides = _checked_asset_overrides(value, path.name)
+            continue
+        if key not in CONTRACT_BUDGETS:
             raise BudgetOverrideError(
-                f"Unknown asset class '{asset_class}' in {path.name}.",
-                f"Use one of: {', '.join(ASSET_CLASSES)}.",
+                f"Unknown asset class '{key}' in {path.name}.",
+                f"Use one of: {', '.join(ASSET_CLASSES)} (or '{ASSETS_KEY}' for per-asset "
+                "overrides).",
             )
-        if not isinstance(metrics, dict):
+        if not isinstance(value, dict):
             raise BudgetOverrideError(
-                f"Overrides for '{asset_class}' must be an object of metric to integer.",
-                f'Use the form {{"{asset_class}": {{"tris": 5000}}}}.',
+                f"Overrides for '{key}' must be an object of metric to integer.",
+                f'Use the form {{"{key}": {{"tris": 5000}}}}.',
             )
         checked: dict[str, Any] = {}
-        for metric, value in metrics.items():
+        for metric, metric_value in value.items():
             if metric == _DESKTOP_KEY:
-                if not isinstance(value, dict):
+                if not isinstance(metric_value, dict):
                     raise BudgetOverrideError(
-                        f"Overrides for '{asset_class}.desktop' must be an object of metric "
-                        "to integer.",
-                        f'Use the form {{"{asset_class}": {{"desktop": {{"tris": 5000}}}}}}.',
+                        f"Overrides for '{key}.desktop' must be an object of metric to integer.",
+                        f'Use the form {{"{key}": {{"desktop": {{"tris": 5000}}}}}}.',
                     )
-                checked[_DESKTOP_KEY] = _checked_metrics(asset_class, value, _DESKTOP_KEY)
+                checked[_DESKTOP_KEY] = _checked_metrics(key, metric_value, _DESKTOP_KEY)
                 continue
-            checked.update(_checked_metrics(asset_class, {metric: value}, None))
-        overrides[asset_class] = checked
-    return overrides
+            checked.update(_checked_metrics(key, {metric: metric_value}, None))
+        overrides[key] = checked
+    return overrides, asset_overrides
+
+
+def _checked_asset_overrides(raw_assets: Any, filename: str) -> dict[str, dict[str, str]]:
+    if not isinstance(raw_assets, dict):
+        raise BudgetOverrideError(
+            f"'{ASSETS_KEY}' in {filename} must be an object keyed by <Category>/<Name>.",
+            'Use the form {"assets": {"Vehicles/Lowboy": {"collision": "none"}}}.',
+        )
+    allowed_policies = ", ".join(COLLISION_POLICIES)
+    checked: dict[str, dict[str, str]] = {}
+    for asset_key, entry in raw_assets.items():
+        if not isinstance(asset_key, str) or not _ASSET_KEY_PATTERN.fullmatch(asset_key):
+            raise BudgetOverrideError(
+                f"Invalid asset key {asset_key!r} under '{ASSETS_KEY}' in {filename}.",
+                "Use PascalCase <Category>/<Name>, e.g. Vehicles/Lowboy.",
+            )
+        if not isinstance(entry, dict):
+            raise BudgetOverrideError(
+                f"Asset override '{ASSETS_KEY}.{asset_key}' in {filename} must be an object.",
+                'Use the form {"collision": "none"}.',
+            )
+        asset_entry: dict[str, str] = {}
+        for field, field_value in entry.items():
+            if field not in _ASSET_OVERRIDE_KEYS:
+                raise BudgetOverrideError(
+                    f"Unknown asset override key '{field}' for '{ASSETS_KEY}.{asset_key}' "
+                    f"in {filename}.",
+                    f"Use one of: {', '.join(_ASSET_OVERRIDE_KEYS)}.",
+                )
+            if (
+                isinstance(field_value, bool)
+                or not isinstance(field_value, str)
+                or field_value not in COLLISION_POLICIES
+            ):
+                raise BudgetOverrideError(
+                    f"Invalid collision policy {field_value!r} for "
+                    f"'{ASSETS_KEY}.{asset_key}.{COLLISION_KEY}' in {filename}. "
+                    f"Allowed values: {allowed_policies}.",
+                    f"Use one of: {allowed_policies}.",
+                )
+            asset_entry[field] = field_value
+        checked[asset_key] = asset_entry
+    return checked
 
 
 def metrics_for(asset_class: str) -> tuple[str, ...]:

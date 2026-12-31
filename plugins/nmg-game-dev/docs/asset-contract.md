@@ -265,6 +265,19 @@ variant:
 }
 ```
 
+An optional `"assets"` object configures per-asset overrides keyed by PascalCase
+`<Category>/<Name>`. The supported field is `"collision"` with allowed values `"none"`,
+`"convex"`, or `"trimesh"`:
+
+```json
+{
+  "assets": {
+    "Vehicles/Lowboy": { "collision": "none" },
+    "Props/BurnedGarage": { "collision": "none" }
+  }
+}
+```
+
 ## 7. Export
 
 - Terrain exports chunked meshes and a scene instead of one `.glb` per variant. See section 9.
@@ -283,10 +296,11 @@ variant:
   <Category>/<Name>/nmg-variants.json
   ```
 - `nmg-asset.json` sits in **both** variant folders: `{class, tris, max_texture_px, materials,
-  meshes}`, where each entry of `meshes` is `{name, tris, material_slots, bounds}` and `bounds` is
-  `{min: [x, y, z], max: [x, y, z]}` in Godot space and metres. `import_godot` compares the imported
-  scene against it. `nmg-variants.json` names the variant files `Desktop/<Name>.glb` and
-  `Mobile/<Name>.glb`.
+  meshes}` (plus optional `"collision": "none" | "convex" | "trimesh"` when explicitly overridden
+  at finalize time), where each entry of `meshes` is `{name, tris, material_slots, bounds}` and
+  `bounds` is `{min: [x, y, z], max: [x, y, z]}` in Godot space and metres. `import_godot` compares
+  the imported scene against it. `nmg-variants.json` names the variant files `Desktop/<Name>.glb`
+  and `Mobile/<Name>.glb` (and includes `"collision"` when explicitly overridden).
 - In Godot, each variant is the scene `res://assets/<Category>/<Name>/<Variant>/<Name>.glb`. Godot
   imports it with LOD generation on; `import_godot` writes `<Name>.glb.import` before running
   `godot --headless --import` so each class gets its collision shapes without renaming Blender
@@ -311,6 +325,24 @@ the mesh name/tris/material-slot/bounds comparison. The `import_godot` step resu
 `collision: {shape_type, count}` per variant. Rerunning `import_godot` on an asset imported before
 these settings were added rewrites its `.glb.import` and regenerates collision; a matching
 `.glb.import` is left untouched and served from cache.
+
+#### Per-asset collision policy override
+
+Individual mesh assets can override their class default with `"collision"` set to `"none"`,
+`"convex"` (`ConvexPolygonShape3D`, `shape_type=1`), or `"trimesh"` (`ConcavePolygonShape3D`,
+`shape_type=2`). Precedence is:
+
+1. Request / CLI (`--collision`) / MCP (`collision`) override
+2. Sidecar (`nmg-variants.json`, then `Desktop`/`Mobile` `nmg-asset.json`)
+3. `nmg-budgets.json` per-asset `"assets"` map (e.g. `{"assets": {"Vehicles/Lowboy": {"collision": "none"}}}`)
+4. Asset class default table above
+
+When resolved to `"none"`, `import_godot` strips any `generate/physics` and `physics/*` keys from
+`.glb.import` (preserving `uid` and unrelated keys) and verifies `count == 0` with
+`shape_type == null`. Invalid policy values fail fast before Blender or Godot runs, listing the
+allowed values (`none`, `convex`, `trimesh`). When supplied at finalize time via request/CLI/MCP,
+`"collision"` is persisted into both `nmg-asset.json` files and `nmg-variants.json`. Changing only
+a `nmg-budgets.json` per-asset override invalidates only `import_godot`.
 
 ### Texture import settings
 

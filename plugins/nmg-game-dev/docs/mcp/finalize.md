@@ -20,7 +20,7 @@ bake, variant, or export for longer than the 180 s Blender MCP timeout.
 
 | Tool | Input | Returns |
 |------|-------|---------|
-| `finalize_asset` | Either `collection` and `export_root`, or `requests` (a batch, exclusive with `collection`). Optional: `category`, `asset_class`, `blend`, `budgets_path`, `material_variants_path`, `compatible_with`, `force`, `wait_seconds`, `fail_fast`, `skip_up_to_date` (batch only, see [Finalize records](#finalize-records-and-the-up-to-date-check-247)), `wait_for_lock`, `lock_wait_seconds` | `{"job_id", "status"}`, plus `result` (a batch's result is `result.batch`) when the job finishes within `wait_seconds`, or `error` when it fails |
+| `finalize_asset` | Either `collection` and `export_root`, or `requests` (a batch, exclusive with `collection`). Optional: `category`, `asset_class`, `blend`, `budgets_path`, `material_variants_path`, `collision`, `compatible_with`, `force`, `wait_seconds`, `fail_fast`, `skip_up_to_date` (batch only, see [Finalize records](#finalize-records-and-the-up-to-date-check-247)), `wait_for_lock`, `lock_wait_seconds` | `{"job_id", "status"}`, plus `result` (a batch's result is `result.batch`) when the job finishes within `wait_seconds`, or `error` when it fails |
 | `run_finalize_step` | `step` (one of the eight step names), then the same inputs as `finalize_asset` for one collection, plus `wait_for_lock`, `lock_wait_seconds` | The same shape as `finalize_asset`, for one step |
 | `reduce_asset` | `collection`, `asset_class`, optional `blend`, `budgets_path`, `device`, `cage_extrusion`, `max_ray_distance`, `miss_threshold`, `parts`, `wait_seconds` | `{"job_id", "status"}`, plus `result` when the job finishes within `wait_seconds`. See [reduce_asset](#reduce_asset-139). |
 | `get_finalize_job` | `job_id` | `{"job_id", "state", "step", "progress", "message", "batch"?, "result"?, "error"?, "warnings"?}` |
@@ -68,8 +68,8 @@ logs to stderr only, because stdout is the MCP channel.
 python -m nmg_game_dev.finalize {all,validate,bake,variants,export,export_anims,reimport,import_godot,import_anims} \
   (--collection Crate [--collection Barrel ...] | --batch FILE) --export-root <dir> \
   [--category Props] [--class standard_prop] [--blend B] [--budgets P] [--material-variants P] \
-  [--device GPU|CPU] [--compatible-with Category/Name ...] [--force] [--rename-only] [--fail-fast] \
-  [--wait [--wait-limit S]] [--json]
+  [--collision none|convex|trimesh] [--device GPU|CPU] [--compatible-with Category/Name ...] \
+  [--force] [--rename-only] [--fail-fast] [--wait [--wait-limit S]] [--json]
 
 python -m nmg_game_dev.finalize material-variants --category Props --collection Crate \
   [--export-root <dir>] [--json]
@@ -199,6 +199,7 @@ Every entry point takes one `FinalizeRequest`:
 | `budgets_path` | Optional `nmg-budgets.json` with budget overrides. |
 | `material_variants_path` | Optional `<Name>.material-variants.json`. Found beside `blend` when omitted (see the tools section). |
 | `device` | `GPU` (default) or `CPU` for the bake. |
+| `collision` | Optional per-asset collision policy override for mesh assets: `none`, `convex`, or `trimesh`. Precedence: request/CLI/MCP > sidecar (`nmg-variants.json` / `nmg-asset.json`) > `nmg-budgets.json` `assets` map > class default. Persisted into sidecars when supplied at finalize time. |
 | `compatible_with` | Optional `<Category>/<Name>` characters whose skeleton the clips may also play on (see [Animation clips](#animation-clips)). |
 
 ## Backlog fallback
@@ -441,8 +442,11 @@ before it still hit. `--force` (or `force` on the tools) ignores the cache and r
 
 The wait options are not part of any cache key, so changing them reuses every cached step. The
 `import_godot` key covers the collection, the category, the asset class, the collision version, the
-texture settings version, the external textures version, the export root, and the material-variants
-declaration (plus the bytes of each base-colour texture it names). The `export` key also covers the
+effective per-asset collision policy (when overridden via request, sidecar, or `nmg-budgets.json`),
+the texture settings version, the external textures version, the export root, and the material-variants
+declaration (plus the bytes of each base-colour texture it names). Changing only an `nmg-budgets.json`
+`assets` collision override invalidates only `import_godot`; supplying `collision` on the request
+also keys `export` so sidecars persist the override. The `export` key also covers the
 external textures version, so assets exported before external-URI GLB textures re-export and
 re-import automatically without `force`. The step version is part
 of every key, so no cache entry written before Godot became the engine can satisfy `import_godot`. Each batch item is cached under its own asset hash, exactly as a

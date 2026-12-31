@@ -14,9 +14,12 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from ._budgets import COLLISION_POLICIES
+
 AssetClass = Literal[
     "small_prop", "standard_prop", "hero_prop", "character", "environment_piece", "terrain"
 ]
+CollisionPolicy = Literal["none", "convex", "trimesh"]
 Device = Literal["GPU", "CPU"]
 
 _PASCAL_CASE = r"^[A-Z][A-Za-z0-9]*$"
@@ -50,6 +53,9 @@ class FinalizeRequest(BaseModel):
             variants.  Validate and export key their cache on its bytes (#148).
         rename_only: When ``True``, rename and pack already-baked PBR image datablocks to contract
             names without launching Cycles baking (#387).
+        collision: Optional per-asset collision policy override for mesh assets (``"none"``,
+            ``"convex"``, or ``"trimesh"``).  ``None`` falls back to sidecars,
+            ``nmg-budgets.json``, and the asset class default (#391).
     """
 
     model_config = ConfigDict(frozen=True)
@@ -63,8 +69,19 @@ class FinalizeRequest(BaseModel):
     device: Device = "GPU"
     backlog_path: Path | None = None
     material_variants_path: Path | None = None
+    collision: CollisionPolicy | None = None
     compatible_with: tuple[str, ...] = ()
     rename_only: bool = False
+
+    @field_validator("collision", mode="before")
+    @classmethod
+    def _valid_collision(cls, value: object) -> object:
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, str) or value not in COLLISION_POLICIES:
+            allowed = ", ".join(COLLISION_POLICIES)
+            raise ValueError(f"collision must be one of: {allowed} (got {value!r})")
+        return value
 
     @field_validator("compatible_with")
     @classmethod

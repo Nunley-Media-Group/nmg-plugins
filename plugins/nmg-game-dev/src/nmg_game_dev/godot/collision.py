@@ -1,13 +1,14 @@
-"""Per-class collision settings and verification for finalized mesh assets (#314).
+"""Per-class collision settings and verification for finalized mesh assets (#314, #391).
 
 Mesh assets get collision through their ``<Variant>/<Name>.glb.import`` ``_subresources`` entries
-written before ``godot --headless --import`` runs, so source Blender mesh names and
-``nmg-asset.json`` stay untouched:
+written before ``godot --headless --import`` runs, so source Blender mesh names stay untouched.
+An explicit per-asset policy override (``"none"``, ``"convex"``, or ``"trimesh"``) overrides the
+class default:
 
 - ``environment_piece`` -> ``StaticBody3D`` + ``ConcavePolygonShape3D`` (trimesh, ``shape_type=2``)
 - ``small_prop``, ``standard_prop``, ``hero_prop`` -> ``StaticBody3D`` +
   ``ConvexPolygonShape3D`` (simple convex hull, ``shape_type=1``)
-- ``character`` -> none (any stale ``generate/physics`` keys are stripped)
+- ``character`` -> none (any stale ``generate/physics`` / ``physics/*`` keys are stripped)
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, cast
 
+from nmg_game_dev.pipeline._budgets import COLLISION_POLICIES, resolve_asset_collision
 from nmg_game_dev.pipeline.errors import PipelineError
 
 from .project import (
@@ -37,6 +39,7 @@ STATIC_BODY_CLASS: Final = "StaticBody3D"
 _IMPORTER: Final = '"scene"'
 _STAGE: Final = "import_godot"
 _PHYSICS_KEYS: Final = ("generate/physics", "physics/body_type", "physics/shape_type")
+_POLICY_REMEDIATION: Final = "Use one of: none, convex, trimesh."
 _COLLISION_REMEDIATION: Final = (
     "Rerun import_godot with force so the .glb.import settings are rewritten and Godot "
     "regenerates collision."
@@ -59,6 +62,94 @@ COLLISION_RULES: Final[dict[str, CollisionRule | None]] = {
     "hero_prop": CollisionRule("ConvexPolygonShape3D", SIMPLE_CONVEX_SHAPE_TYPE),
     "character": None,
 }
+
+
+POLICY_RULES: Final[dict[str, CollisionRule | None]] = {
+    "none": None,
+    "convex": CollisionRule("ConvexPolygonShape3D", SIMPLE_CONVEX_SHAPE_TYPE),
+    "trimesh": CollisionRule("ConcavePolygonShape3D", TRIMESH_SHAPE_TYPE),
+}
+
+
+def parse_collision_policy(value: object, *, source: str = "collision") -> str:
+    """Validate an explicit collision policy value (``none``, ``convex``, or ``trimesh``)."""
+    if isinstance(value, bool) or not isinstance(value, str) or value not in POLICY_RULES:
+        allowed = ", ".join(COLLISION_POLICIES)
+        raise PipelineError(
+            code="import_godot.mismatch",
+            message=f"Invalid collision policy {value!r} in {source}. Allowed values: {allowed}.",
+            remediation=_POLICY_REMEDIATION,
+            stage=_STAGE,
+        )
+    return value
+
+
+def resolve_collision_rule(
+    asset_class: str,
+    override: object | None = None,
+    *,
+    source: str = "collision",
+) -> CollisionRule | None:
+    """Return the effective ``CollisionRule`` for ``asset_class`` and optional policy override."""
+    if override is not None:
+        return POLICY_RULES[parse_collision_policy(override, source=source)]
+    return collision_rule_for(asset_class)
+
+
+def read_sidecar_collision_policy(path: Path) -> str | None:
+    """Read and validate an optional ``collision`` field from a JSON sidecar file."""
+    if not path.is_file():
+        return None
+    try:
+        data: Any = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(data, dict) and "collision" in data:
+        return parse_collision_policy(data["collision"], source=str(path))
+    return None
+
+
+def resolve_effective_collision_policy(
+    *,
+    explicit: object | None = None,
+    sidecar: Mapping[str, Any] | None = None,
+    desktop_policy: str | None = None,
+    mobile_policy: str | None = None,
+    budgets_path: Path | None = None,
+    asset_key: str,
+    stage: str = _STAGE,
+) -> str | None:
+    """Validate all supplied collision sources and resolve the winning policy by precedence.
+
+    Precedence: ``explicit`` (request/CLI/MCP) > ``sidecar`` (``nmg-variants.json``) >
+    variant ``nmg-asset.json`` > ``budgets_path`` ``assets`` map > ``None`` (class default).
+    """
+    parsed_explicit = (
+        parse_collision_policy(explicit, source="request") if explicit is not None else None
+    )
+    sidecar_policy: str | None = None
+    if sidecar is not None and "collision" in sidecar:
+        sidecar_policy = parse_collision_policy(sidecar["collision"], source="nmg-variants.json")
+    if desktop_policy is not None and mobile_policy is not None and desktop_policy != mobile_policy:
+        raise PipelineError(
+            code="import_godot.mismatch",
+            message=(
+                f"Conflicting collision policies between Desktop ({desktop_policy!r}) and "
+                f"Mobile ({mobile_policy!r}) nmg-asset.json files."
+            ),
+            remediation="Set the same collision policy (none, convex, or trimesh) for both "
+            "variants, or remove the override from nmg-asset.json.",
+            stage=stage,
+        )
+    variant_policy = desktop_policy if desktop_policy is not None else mobile_policy
+    budget_policy = resolve_asset_collision(asset_key, budgets_path, stage=stage)
+    if parsed_explicit is not None:
+        return parsed_explicit
+    if sidecar_policy is not None:
+        return sidecar_policy
+    if variant_policy is not None:
+        return variant_policy
+    return budget_policy
 
 
 def collision_rule_for(asset_class: str) -> CollisionRule | None:
@@ -260,12 +351,16 @@ def _expected_nodes_map(
     }
 
 
+def _is_physics_key(key: str) -> bool:
+    return key in _PHYSICS_KEYS or key.startswith("physics/")
+
+
 def _has_any_physics(subresources: Mapping[str, Any]) -> bool:
     nodes = subresources.get("nodes")
     if not isinstance(nodes, dict):
         return False
     for entry in nodes.values():
-        if isinstance(entry, dict) and any(key in entry for key in _PHYSICS_KEYS):
+        if isinstance(entry, dict) and any(_is_physics_key(key) for key in entry):
             return True
     return False
 
@@ -287,7 +382,7 @@ def _matches_rule(
                 or value.get("physics/shape_type") != rule.shape_type
             ):
                 return False
-        elif any(physics_key in value for physics_key in _PHYSICS_KEYS):
+        elif any(_is_physics_key(sub_key) for sub_key in value):
             return False
     return expected_keys.issubset(nodes.keys())
 
@@ -310,8 +405,9 @@ def _merge_subresources(
         if not isinstance(entry, dict):
             continue
         if key not in target_keys:
-            for physics_key in _PHYSICS_KEYS:
-                entry.pop(physics_key, None)
+            for sub_key in list(entry):
+                if _is_physics_key(sub_key):
+                    del entry[sub_key]
             if not entry:
                 del nodes[key]
     if rule is not None:
@@ -331,8 +427,10 @@ def _merge_subresources(
 
 
 __all__ = [
+    "COLLISION_POLICIES",
     "COLLISION_RULES",
     "COLLISION_VERSION",
+    "POLICY_RULES",
     "SIMPLE_CONVEX_SHAPE_TYPE",
     "STATIC_BODY_CLASS",
     "STATIC_BODY_TYPE",
@@ -342,6 +440,10 @@ __all__ = [
     "glb_mesh_paths",
     "godot_node_name",
     "import_settings_path",
+    "parse_collision_policy",
+    "read_sidecar_collision_policy",
+    "resolve_collision_rule",
+    "resolve_effective_collision_policy",
     "verify_collision",
     "write_collision_settings",
 ]
