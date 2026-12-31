@@ -70,7 +70,7 @@
       "upstream": {
         "url": "https://github.com/Nunley-Media-Group/nmg-game-dev.git",
         "ref": "main",
-        "sha": "8d354866d7fa3ca8f058707a9fb25cfae2071f02"
+        "sha": "5807bad256248ca758cab3a792218b58e0b3bdee"
       },
       "include": [
         "VERSION",
