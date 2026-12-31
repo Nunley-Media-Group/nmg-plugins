@@ -31,9 +31,6 @@ developer's entire session is spent working on a game that depends on Blender. I
 shipped as a plugin hook, because a user-scope install would then launch Blender in every
 project.
 
-See `specs/feature-scaffold-plugin-repo-session-start-hooks/requirements.md`
-§ "Scope of session-start hooks — consumer-game-only" for the full rationale.
-
 ## Merging with existing Claude Code settings
 
 If the consumer's project already has `.claude/settings.json`, `/onboard-consumer` merges the

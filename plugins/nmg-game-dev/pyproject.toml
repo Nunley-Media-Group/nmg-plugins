@@ -43,7 +43,7 @@ gemini = [
 [tool.hatch.build.targets.wheel]
 packages = ["src/nmg_game_dev"]
 
-# VERSION is the single source of truth (steering/snippets/project-tech.md § Versioning). Declaring
+# VERSION is the single source of truth (AGENTS.md § Versioning). Declaring
 # the version dynamic keeps it out of every lockfile, and cache-keys rebuilds the editable install
 # when VERSION changes, so importlib.metadata reports the new version without a relock.
 [tool.hatch.version]
@@ -62,9 +62,8 @@ select = ["E", "F", "I", "N", "UP", "B"]
 
 [tool.ruff.lint.per-file-ignores]
 # Blender add-on registration requires specific class-name conventions
-# (NMGGAMEDEV_OT_*, NMGGAMEDEV_PT_*) per steering/structure.md § Naming
-# Conventions, and the hyphenated directory name is load-bearing for the
-# Extensions-system install path.
+# (NMGGAMEDEV_OT_*, NMGGAMEDEV_PT_*) per REVIEW.md, and the hyphenated
+# directory name is load-bearing for the Extensions-system install path.
 "plugins/nmg-game-dev-blender-addon/**/*.py" = ["N801", "N999"]
 
 [tool.mypy]

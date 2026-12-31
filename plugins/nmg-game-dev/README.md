@@ -54,5 +54,5 @@ see [`templates/consumer/README.md`](templates/consumer/README.md).
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and the steering docs under `steering/snippets/`.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
 Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
