@@ -2,6 +2,7 @@
 
     smoke [--frames N] [--project PATH]
     shot <path> [--after S] [--project PATH] [-- <launch options>]
+    verify-visuals <manifest.json> [--project PATH]
 
 ``--project`` defaults to ``<consumer root>/game/project.godot``. Smoke success prints
 ``smoke passed (<N> frames)``; shot success prints the ``{path, width, height}`` JSON. A
@@ -23,7 +24,7 @@ from nmg_game_dev.pipeline.errors import PipelineError
 from .binary import resolve_godot
 from .project import require_project
 from .runner import GodotRunner, SubprocessGodotRunner
-from .shot import take_shot
+from .shot import load_visual_manifest, take_shot, verify_visuals
 from .smoke import DEFAULT_FRAMES, run_smoke
 
 __all__ = ["main"]
@@ -52,6 +53,12 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     shot.add_argument("--project", type=Path, default=None)
+    visuals = commands.add_parser(
+        "verify-visuals",
+        help="Capture a JSON manifest of settled cutscene and hero-asset shots via NmgLaunch.",
+    )
+    visuals.add_argument("manifest", type=Path, help="JSON array or {'shots': [...]} manifest.")
+    visuals.add_argument("--project", type=Path, default=None)
     return parser
 
 
@@ -79,6 +86,11 @@ def main(argv: Sequence[str] | None = None, *, runner: GodotRunner | None = None
             active = runner if runner is not None else SubprocessGodotRunner(resolve_godot())
             run_smoke(active, game, args.frames)
             print(f"smoke passed ({args.frames} frames)")
+            return 0
+        if args.command == "verify-visuals":
+            specs = load_visual_manifest(args.manifest)
+            report = verify_visuals(game, specs, runner=runner)
+            print(json.dumps(report))
             return 0
         info = take_shot(game, args.path, args.after, options, on=args.on, runner=runner)
         print(json.dumps(info))
