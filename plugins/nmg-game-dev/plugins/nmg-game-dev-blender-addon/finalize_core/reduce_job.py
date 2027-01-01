@@ -40,6 +40,8 @@ def run_reduce(request: Mapping[str, Any], job: str | Path) -> dict[str, Any]:
             max_ray_distance=request.get("max_ray_distance"),
             parts=_parts(request.get("parts")),
             miss_threshold=request.get("miss_threshold"),
+            max_boundary_ratio=request.get("max_boundary_ratio"),
+            fill_holes_sides=request.get("fill_holes_sides"),
             out_dir=job_dir / "reduce",
             progress=_progress,
         )

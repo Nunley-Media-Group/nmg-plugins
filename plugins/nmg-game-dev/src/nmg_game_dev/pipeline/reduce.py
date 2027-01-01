@@ -19,11 +19,12 @@ both return the same result dict.
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from .blender_proc import ProgressCallback, StepRunner, SubprocessStepRunner
 from .engine import FinalizeClients, checkpoint_session
@@ -77,6 +78,8 @@ class ReduceRequest(BaseModel):
         cage_extrusion: Asset-wide bake cage extrusion in metres.  ``None`` uses 0.03.
         max_ray_distance: Asset-wide bake ray distance in metres.  ``None`` uses 0.10.
         miss_threshold: Largest unbaked share a part may have.  ``None`` uses 0.01.
+        max_boundary_ratio: Largest post-decimate open boundary-edge ratio.  ``None`` uses 0.05.
+        fill_holes_sides: Optional max boundary-loop edge count to fill (0 disables).
         parts: Per-part overrides by object name.
     """
 
@@ -90,7 +93,25 @@ class ReduceRequest(BaseModel):
     cage_extrusion: float | None = Field(default=None, gt=0)
     max_ray_distance: float | None = Field(default=None, gt=0)
     miss_threshold: float | None = Field(default=None, ge=0, le=1)
+    max_boundary_ratio: float | None = Field(default=None, ge=0, le=1)
+    fill_holes_sides: int | None = Field(default=None, ge=0)
     parts: dict[str, PartOptions] = Field(default_factory=dict)
+
+    @field_validator("max_boundary_ratio", mode="before")
+    @classmethod
+    def _reject_bool_boundary_ratio(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("max_boundary_ratio must not be a boolean")
+        if isinstance(value, int | float) and not math.isfinite(value):
+            raise ValueError("max_boundary_ratio must be finite")
+        return value
+
+    @field_validator("fill_holes_sides", mode="before")
+    @classmethod
+    def _reject_bool_fill_holes(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("fill_holes_sides must not be a boolean")
+        return value
 
     def to_json_dict(self) -> dict[str, object]:
         """Return the JSON projection written to ``<job_dir>/request.json``."""
@@ -123,12 +144,15 @@ def build_request(
     cage_extrusion: float | None = None,
     max_ray_distance: float | None = None,
     miss_threshold: float | None = None,
+    max_boundary_ratio: float | None = None,
+    fill_holes_sides: int | None = None,
     parts: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> ReduceRequest:
     """Validate the arguments into a ``ReduceRequest``.
 
-    Raises ``PipelineError`` with ``reduce.invalid_override`` for a bad per-part value and
-    ``reduce.invalid_request`` for any other bad argument, before any job starts.
+    Raises ``PipelineError`` with ``reduce.invalid_override`` for a bad per-part value,
+    ``max_boundary_ratio``, or ``fill_holes_sides``, and ``reduce.invalid_request`` for any other
+    bad argument, before any job starts.
     """
     values: dict[str, Any] = {
         "collection": collection,
@@ -139,6 +163,8 @@ def build_request(
         "cage_extrusion": cage_extrusion,
         "max_ray_distance": max_ray_distance,
         "miss_threshold": miss_threshold,
+        "max_boundary_ratio": max_boundary_ratio,
+        "fill_holes_sides": fill_holes_sides,
         "parts": dict(parts or {}),
     }
     try:
@@ -251,13 +277,14 @@ def _step_failure(envelope: Mapping[str, Any]) -> PipelineError:
 def _invalid(error: ValidationError) -> PipelineError:
     first = error.errors()[0]
     location = first.get("loc", ())
-    code = _INVALID_OVERRIDE if location and location[0] == "parts" else _INVALID_REQUEST
+    override_fields = {"parts", "max_boundary_ratio", "fill_holes_sides"}
+    code = _INVALID_OVERRIDE if location and location[0] in override_fields else _INVALID_REQUEST
     return PipelineError(
         code=code,
         message=f"The reduce arguments are invalid: {first.get('msg', 'invalid value')}",
         remediation="Use a PascalCase collection, a non-empty asset_class, positive cage and ray "
-        "distances, a miss threshold from 0 to 1, and per-part share (0 to 1) or tris (at least "
-        "1), never both.",
+        "distances, a miss threshold and max_boundary_ratio from 0 to 1, a non-negative "
+        "fill_holes_sides integer, and per-part share (0 to 1) or tris (at least 1), never both.",
         stage="reduce",
     )
 

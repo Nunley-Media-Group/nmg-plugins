@@ -22,7 +22,7 @@ bake, variant, or export for longer than the 180 s Blender MCP timeout.
 |------|-------|---------|
 | `finalize_asset` | Either `collection` and `export_root`, or `requests` (a batch, exclusive with `collection`). Optional: `category`, `asset_class`, `blend`, `budgets_path`, `material_variants_path`, `collision`, `compatible_with`, `force`, `wait_seconds`, `fail_fast`, `skip_up_to_date` (batch only, see [Finalize records](#finalize-records-and-the-up-to-date-check-247)), `wait_for_lock`, `lock_wait_seconds` | `{"job_id", "status"}`, plus `result` (a batch's result is `result.batch`) when the job finishes within `wait_seconds`, or `error` when it fails |
 | `run_finalize_step` | `step` (one of the eight step names), then the same inputs as `finalize_asset` for one collection, plus `wait_for_lock`, `lock_wait_seconds` | The same shape as `finalize_asset`, for one step |
-| `reduce_asset` | `collection`, `asset_class`, optional `blend`, `budgets_path`, `device`, `cage_extrusion`, `max_ray_distance`, `miss_threshold`, `parts`, `wait_seconds` | `{"job_id", "status"}`, plus `result` when the job finishes within `wait_seconds`. See [reduce_asset](#reduce_asset-139). |
+| `reduce_asset` | `collection`, `asset_class`, optional `blend`, `budgets_path`, `device`, `cage_extrusion`, `max_ray_distance`, `miss_threshold`, `max_boundary_ratio`, `fill_holes_sides`, `parts`, `wait_seconds` | `{"job_id", "status"}`, plus `result` when the job finishes within `wait_seconds`. See [reduce_asset](#reduce_asset-139). |
 | `get_finalize_job` | `job_id` | `{"job_id", "state", "step", "progress", "message", "batch"?, "result"?, "error"?, "warnings"?}` |
 | `check_finalized` | One `category` and `collection`, or `assets` (a list of `{category, collection}`, exclusive with them), optional `export_root` | `{"assets": [...]}`, one `{category, collection, up_to_date, reason, record}` per asset, where `record` is `{state, ended_at, error_code}` or `null`. Reads the record only. See [Finalize records](#finalize-records-and-the-up-to-date-check-247) |
 | `list_material_variants` | `category`, `collection`, optional `export_root` | A list of `{"name", "material", "desktop", "mobile"}` rows, sorted by material then name; `[]` when the asset has no material variants |
@@ -310,13 +310,16 @@ never reads. The reduced `<Name>` then passes `finalize_asset` with no reduce-sp
 | `cage_extrusion` | Asset-wide bake cage in metres. Default 0.03. |
 | `max_ray_distance` | Asset-wide bake ray distance in metres. Default 0.10. |
 | `miss_threshold` | Largest unbaked share per part, from 0 to 1. Default 0.01. |
+| `max_boundary_ratio` | Largest post-decimate open boundary-edge ratio per non-sheet part, from 0 to 1. Default 0.05. |
+| `fill_holes_sides` | Optional max boundary-loop edge count filled via `bmesh.ops.holes_fill` (0 disables). Default 0. |
 | `parts` | Per-part overrides keyed by object name: `share` (above 0, at most 1) or `tris` (at least 1), plus optional `cage_extrusion` and `max_ray_distance`. A part takes `share` or `tris`, never both. |
 | `wait_seconds` | Clamped to 0–150. A value of 0 returns the job id at once. |
 
 The result has the same shape from the MCP tool, the CLI (`python -m nmg_game_dev.finalize reduce`),
 the panel operator, and `reduce_core.run_for_mcp`. It holds `state` (`reduced` or `within_budget`),
 the per-part `parts` table with source, target, and final triangles, the cage and ray values each
-part used, `unbaked_share`, the texture paths, a one-line `summary`, and for a job `kind: "reduce"`,
+part used, `unbaked_share`, `boundary_ratio`, the texture paths, a one-line `summary`, and for a job
+`kind: "reduce"`,
 `loaded_back`, and `result_blend`. The full description is in
 [`docs/skills/reduce-to-budget.md`](../skills/reduce-to-budget.md).
 
@@ -496,6 +499,7 @@ skipped. If none is executable, the job fails with `finalize.blender_not_found`.
 | `finalize.session_changed` | `<Name>` changed in the session after the checkpoint, so load-back was refused. The export, reimport, and `import_godot` steps still ran. | Read the result `.blend` named in the message. Revert or re-author the session changes, then rerun finalize to load the result back. |
 | `reduce.session_changed` | `<Name>` changed in the session during a reduce job, so the reduced asset was not loaded back. The result `.blend` is named in the message. | Open the result `.blend`, or revert the session changes and rerun `reduce_asset`. |
 | `reduce.bake_misses` | A part's unbaked share is above `miss_threshold`. The scene is unchanged. | Raise `max_ray_distance` or `cage_extrusion` for the part named in the message, then rerun. |
+| `reduce.shredded_mesh` | A non-sheet part's post-decimate welded boundary-edge ratio exceeds `max_boundary_ratio`. The scene is unchanged. | Raise the triangle target, enable `fill_holes_sides`, pass a higher `max_boundary_ratio`, or mark intentional open sheets with `nmg_open_sheet = True`, then rerun. |
 | `reduce.invalid_request` / `reduce.invalid_override` | An argument or a per-part override is invalid. Nothing starts. | Fix the argument or override named in the message, then rerun. |
 | `reduce.<code>` | Any other reduce refusal, such as `reduce.rigged`, `reduce.class_unsupported`, or `reduce.overrides_exceed_budget`. | See the error table in [`docs/skills/reduce-to-budget.md`](../skills/reduce-to-budget.md#errors). |
 | `finalize.job_crashed` | A background Blender process exited before its step finished. The step is named in the error. | Read `blender-<step>.log` in the job directory. Fix the cause and rerun. The open session is unchanged. |

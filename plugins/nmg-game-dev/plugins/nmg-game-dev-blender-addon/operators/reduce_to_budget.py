@@ -66,6 +66,20 @@ class NMGGAMEDEV_OT_reduce_to_budget(bpy.types.Operator):
         max=1.0,
         precision=3,
     )
+    max_boundary_ratio: bpy.props.FloatProperty(  # type: ignore[valid-type] -- bpy.props descriptor
+        name="Max boundary ratio",
+        description="Largest post-decimate open boundary-edge ratio before reduce fails",
+        default=0.05,
+        min=0.0,
+        max=1.0,
+        precision=3,
+    )
+    fill_holes_sides: bpy.props.IntProperty(  # type: ignore[valid-type] -- bpy.props descriptor
+        name="Fill holes max sides",
+        description="Fill open boundary loops up to this many edges (0 disables)",
+        default=0,
+        min=0,
+    )
 
     def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
         return context.window_manager.invoke_props_dialog(self)
@@ -83,6 +97,8 @@ class NMGGAMEDEV_OT_reduce_to_budget(bpy.types.Operator):
                 cage_extrusion=self.cage_extrusion,
                 max_ray_distance=self.max_ray_distance,
                 miss_threshold=self.miss_threshold,
+                max_boundary_ratio=self.max_boundary_ratio,
+                fill_holes_sides=self.fill_holes_sides,
             )
         except ReduceError as error:
             self.report(

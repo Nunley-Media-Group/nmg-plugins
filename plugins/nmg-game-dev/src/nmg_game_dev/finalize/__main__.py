@@ -8,7 +8,8 @@
         [--fail-fast] [--wait [--wait-limit S]] [--json]
 
     python -m nmg_game_dev.finalize reduce --collection N --class C [--blend B] [--budgets P]
-        [--device GPU|CPU] [--cage M] [--ray M] [--miss-threshold X] [--parts JSON] [--wait S]
+        [--device GPU|CPU] [--cage M] [--ray M] [--miss-threshold X]
+        [--max-boundary-ratio X] [--fill-holes-sides N] [--parts JSON] [--wait S]
 
     python -m nmg_game_dev.finalize material-variants --category C --collection N
         [--export-root R] [--json]
@@ -145,6 +146,16 @@ def _add_reduce_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--ray", type=float, help="Max ray distance in metres (default 0.10).")
     parser.add_argument(
         "--miss-threshold", type=float, help="Largest unbaked share per part (default 0.01)."
+    )
+    parser.add_argument(
+        "--max-boundary-ratio",
+        type=float,
+        help="Largest post-decimate open boundary-edge ratio per part (default 0.05).",
+    )
+    parser.add_argument(
+        "--fill-holes-sides",
+        type=int,
+        help="Fill open boundary loops up to this many edges (0 disables, default 0).",
     )
     parser.add_argument(
         "--parts",
@@ -459,6 +470,8 @@ def _run_reduce(
             cage_extrusion=args.cage,
             max_ray_distance=args.ray,
             miss_threshold=args.miss_threshold,
+            max_boundary_ratio=args.max_boundary_ratio,
+            fill_holes_sides=args.fill_holes_sides,
             parts=parts_from_json(args.parts),
         )
     except PipelineError as error:
