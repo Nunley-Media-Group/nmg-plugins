@@ -7,13 +7,16 @@ not import bpy or use relative imports. Every function here is arithmetic on num
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any, Final, NamedTuple
 
 DEFAULTS: Final[dict[str, Any]] = {
     "cage_extrusion": 0.03,
     "max_ray_distance": 0.10,
     "miss_threshold": 0.01,
+    "max_boundary_ratio": 0.05,
+    "fill_holes_sides": 0,
+    "weld_distance": 1e-5,
     "smooth_angle_deg": 40,
     "min_part_tris": 12,
     "samples": {"BC": 4, "R": 4, "M": 4, "N": 8, "AO": 48},
@@ -190,6 +193,58 @@ def check_misses(
                 f"max_ray_distance {used.get('max_ray_distance')} m).",
                 "Raise max_ray_distance or cage_extrusion for this part, or lower "
                 "miss_threshold only if the gaps are acceptable, then rerun the reduce.",
+                target=name,
+            )
+
+
+def validate_max_boundary_ratio(value: float | None) -> float:
+    """Validate ``max_boundary_ratio`` in ``[0, 1]`` (rejecting booleans and non-finite floats)."""
+    ratio = DEFAULTS["max_boundary_ratio"] if value is None else value
+    if (
+        isinstance(ratio, bool)
+        or not isinstance(ratio, int | float)
+        or not math.isfinite(ratio)
+        or not 0.0 <= ratio <= 1.0
+    ):
+        raise ReduceError(
+            "reduce.invalid_override",
+            f"max_boundary_ratio must be a finite number from 0 to 1, got {ratio!r}.",
+            "Set max_boundary_ratio to a fraction such as 0.05.",
+        )
+    return float(ratio)
+
+
+def validate_fill_holes_sides(value: int | None) -> int:
+    """Validate ``fill_holes_sides`` as a non-negative integer (0 disables hole filling)."""
+    sides = DEFAULTS["fill_holes_sides"] if value is None else value
+    if isinstance(sides, bool) or not isinstance(sides, int) or sides < 0:
+        raise ReduceError(
+            "reduce.invalid_override",
+            f"fill_holes_sides must be a non-negative whole number, got {sides!r}.",
+            "Set fill_holes_sides to 0 to disable or a positive edge count such as 8.",
+        )
+    return sides
+
+
+def check_boundary_ratios(
+    ratios: Mapping[str, float],
+    limit: float,
+    *,
+    exempt: Iterable[str] = (),
+) -> None:
+    """Raise ``reduce.shredded_mesh`` for the first non-exempt part above ``limit``."""
+    exempt_set = set(exempt)
+    for name, ratio in ratios.items():
+        if name in exempt_set:
+            continue
+        if ratio > limit:
+            raise ReduceError(
+                "reduce.shredded_mesh",
+                f"Part {name!r} has a post-decimate open boundary-edge ratio of "
+                f"{ratio:.2%}, above the {limit:.2%} limit.",
+                "Raise the part's triangle target, enable fill_holes_sides to seal small "
+                "pinholes, pass a higher max_boundary_ratio, or mark intentional open sheets "
+                "with nmg_open_sheet = True, then rerun the reduce.",
                 target=name,
             )
 

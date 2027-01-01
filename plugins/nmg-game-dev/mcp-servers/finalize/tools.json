@@ -69,6 +69,8 @@
           "cage_extrusion": {"type": ["number", "null"], "exclusiveMinimum": 0},
           "max_ray_distance": {"type": ["number", "null"], "exclusiveMinimum": 0},
           "miss_threshold": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+          "max_boundary_ratio": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+          "fill_holes_sides": {"type": ["integer", "null"], "minimum": 0},
           "parts": {"type": ["object", "null"], "additionalProperties": {"type": "object"}},
           "wait_seconds": {"type": "number", "minimum": 0, "maximum": 150, "default": 0}
         },

@@ -35,12 +35,15 @@ session directly.
 | `cage_extrusion` | Bake cage extrusion in metres, asset-wide. | 0.03 |
 | `max_ray_distance` | Bake ray distance in metres, asset-wide. | 0.10 |
 | `miss_threshold` | Largest unbaked share a part may have, from 0 to 1. | 0.01 |
+| `max_boundary_ratio` | Largest post-decimate open boundary-edge ratio a non-sheet part may have, from 0 to 1. | 0.05 |
+| `fill_holes_sides` | Optional max boundary-loop edge count filled via `bmesh.ops.holes_fill` (0 disables). | 0 |
 | `parts` | Per-part overrides keyed by object name. Each entry takes `share`, `tris`, `cage_extrusion`, and `max_ray_distance`. | none |
 
 Cage and ray values can be set per part. A part's own value wins, then the asset-wide value, then the
 default. The CLI takes the same values as `--budgets`, `--device`, `--cage`, `--ray`,
-`--miss-threshold`, and `--parts` (a JSON object such as `{"Wall": {"share": 0.4}}`), plus `--wait`
-seconds to wait before it prints the job status. Without `--wait` it waits until the job finishes.
+`--miss-threshold`, `--max-boundary-ratio`, `--fill-holes-sides`, and `--parts` (a JSON object
+such as `{"Wall": {"share": 0.4}}`), plus `--wait` seconds to wait before it prints the job status.
+Without `--wait` it waits until the job finishes.
 
 Via the MCP tool, `wait_seconds` is clamped to 0 to 150. A value of 0 returns the job id at once.
 
@@ -55,8 +58,14 @@ Via the MCP tool, `wait_seconds` is clamped to 0 to 150. A value of 0 returns th
 3. **Plan.** The Desktop budget is split between the parts by world surface area. Each part gets at
    least 12 triangles and never more than it started with. Parts with an override take their own
    value, and the rest share what remains. Overrides are checked before anything changes.
-4. **Build copies.** Each part is copied, decimated to its target, cleaned, and triangulated. It is
-   shaded smooth by angle at 40 degrees. The originals are not touched yet.
+4. **Build copies.** Each part is copied, welded by quantized 3D position (`1e-5` m) while preserving
+   per-loop UVs so UV-split seams stay manifold, optionally filled for small boundary loops
+   (`fill_holes_sides`), cleaned, decimated to its target, triangulated, and shaded smooth by angle
+   at 40 degrees. Each non-sheet part's post-decimate welded boundary-edge ratio (via
+   `contract_core.geometry.boundary_edge_ratio`) must be at or below `max_boundary_ratio` (default
+   `0.05`); otherwise the step fails with `reduce.shredded_mesh` and rolls back. Parts marked
+   `nmg_open_sheet = True` (object or all faces' materials) are exempt. The originals are not
+   touched yet.
 5. **Atlas.** All the copies are unwrapped together into one `UVMap` in 0 to 1 with no overlap.
 6. **Bake.** Base color, roughness, metallic, tangent-space normal, and ambient occlusion are baked
    from each original part onto its own reduced copy only. Procedural and attribute-driven materials,
@@ -97,7 +106,7 @@ Every entry point returns:
 |-------|---------|
 | `state` | `reduced` when the scene changed, or `within_budget` when nothing needed to change. |
 | `collection`, `asset_class`, `budget` | The asset, its class, and the resolved Desktop triangle budget. |
-| `parts` | Per part: `source_tris`, `target`, `final_tris`, `cage_extrusion`, `max_ray_distance`, `unbaked_share`. |
+| `parts` | Per part: `source_tris`, `target`, `final_tris`, `cage_extrusion`, `max_ray_distance`, `unbaked_share`, `boundary_ratio`. |
 | `total_tris` | The reduced asset's triangle total. |
 | `textures` | The paths of the `BC`, `N`, and `ORM` PNGs. |
 | `texture_px`, `device` | The Desktop texture size and the bake device used. |
@@ -116,7 +125,8 @@ session's copies), and `result_blend`, the path of the reduced `.blend`.
 | `reduce.no_mesh` | The collection holds no mesh. | Add the meshes, then rerun. |
 | `reduce.overrides_exceed_budget` | The per-part overrides leave too few triangles for the other parts, or exceed the budget. | Lower the overrides, or raise the budget in `nmg-budgets.json`. |
 | `reduce.unknown_part` | An override names a part that is not in the asset. | Use an object name from the collection. |
-| `reduce.invalid_override` | A part has both `share` and `tris`, or a value is out of range. | Give each part one of `share` or `tris`, within its range. |
+| `reduce.invalid_override` | A part has both `share` and `tris`, or a value (including `max_boundary_ratio` or `fill_holes_sides`) is out of range or a boolean. | Give each part one of `share` or `tris`, within its range. |
+| `reduce.shredded_mesh` | A non-sheet part's post-decimate welded boundary-edge ratio exceeds `max_boundary_ratio`. The scene is rolled back unchanged. | Raise the part's triangle target, enable `fill_holes_sides`, pass a higher `max_boundary_ratio`, or mark intentional open sheets with `nmg_open_sheet = True`, then rerun. |
 | `reduce.unreachable_target` | A part could not be decimated to its target in the allowed passes. | Simplify the mesh by hand, or raise the budget. |
 | `reduce.bake_misses` | A part's unbaked share is above `miss_threshold`. The message names the part, its share, and the cage and ray values used. | Raise `max_ray_distance` or `cage_extrusion` for that part, or fix the geometry that blocks the rays. |
 | `reduce.session_changed` | `<Name>` changed in the session after the checkpoint, so nothing was loaded back. | Open the result `.blend` named in the message. Revert the session changes and rerun, or keep the result. |

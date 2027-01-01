@@ -160,6 +160,8 @@ def reduce_asset(
     cage_extrusion: float | None = None,
     max_ray_distance: float | None = None,
     miss_threshold: float | None = None,
+    max_boundary_ratio: float | None = None,
+    fill_holes_sides: int | None = None,
     parts: dict[str, dict[str, Any]] | None = None,
     wait_seconds: float = 0,
 ) -> dict[str, Any]:
@@ -180,6 +182,8 @@ def reduce_asset(
             cage_extrusion=cage_extrusion,
             max_ray_distance=max_ray_distance,
             miss_threshold=miss_threshold,
+            max_boundary_ratio=max_boundary_ratio,
+            fill_holes_sides=fill_holes_sides,
             parts=parts,
             wait_seconds=wait_seconds,
         )

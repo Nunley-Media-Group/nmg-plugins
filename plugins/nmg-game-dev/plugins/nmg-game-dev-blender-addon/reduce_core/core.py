@@ -19,6 +19,7 @@ import bpy
 from ..bake_core import bake, pack, rewire, uv
 from ..bake_core.errors import BakeError
 from ..bake_core.state import datablock_pointers, remove_created
+from ..contract_core.geometry import boundary_edge_ratio, is_open_sheet
 from ..utils.budgets import ASSET_CLASSES, TERRAIN_CLASS, BudgetOverrideError, resolve_budget
 from ..variants_core.meshes import triangle_count
 from . import commit, decimate, plan, transfer
@@ -43,6 +44,8 @@ def reduce_asset(
     max_ray_distance: float | None = None,
     parts: Mapping[str, Mapping[str, Any]] | None = None,
     miss_threshold: float | None = None,
+    max_boundary_ratio: float | None = None,
+    fill_holes_sides: int | None = None,
     out_dir: str | Path | None = None,
     progress: ProgressSink | None = None,
 ) -> dict[str, Any]:
@@ -62,6 +65,8 @@ def reduce_asset(
             max_ray_distance=max_ray_distance,
             parts=parts or {},
             miss_threshold=miss_threshold,
+            max_boundary_ratio=max_boundary_ratio,
+            fill_holes_sides=fill_holes_sides,
             out_dir=out_dir,
             emit=emit,
         )
@@ -98,6 +103,8 @@ def _reduce(
     max_ray_distance: float | None,
     parts: Mapping[str, Mapping[str, Any]],
     miss_threshold: float | None,
+    max_boundary_ratio: float | None,
+    fill_holes_sides: int | None,
     out_dir: str | Path | None,
     emit: ProgressSink,
 ) -> dict[str, Any]:
@@ -164,10 +171,17 @@ def _reduce(
         per_part,
     )
     threshold = _threshold(miss_threshold)
+    boundary_limit = plan.validate_max_boundary_ratio(max_boundary_ratio)
+    hole_sides = plan.validate_fill_holes_sides(fill_holes_sides)
 
     if high is None and total <= budget["tris"]:
+        source_ratios = {
+            name: round(float(boundary_edge_ratio(obj.data)), 6) for name, obj in sources
+        }
         emit(1.0, "within budget")
-        return _within_budget(collection_name, asset_class, budget, stats, texture_px)
+        return _within_budget(
+            collection_name, asset_class, budget, stats, source_ratios, texture_px
+        )
 
     out = Path(out_dir) if out_dir is not None else _default_out(collection_name)
     scope = _Scope(
@@ -176,6 +190,8 @@ def _reduce(
     )
     copies: dict[str, bpy.types.Object] = {}
     finals: dict[str, int] = {}
+    boundary_ratios: dict[str, float] = {}
+    source_map = dict(sources)
     try:
         temp = bpy.data.collections.new(commit.COPY_COLLECTION)
         bpy.context.scene.collection.children.link(temp)
@@ -188,7 +204,17 @@ def _reduce(
             decimate.link_parent(obj, copies[name], copy_of)
         bpy.context.view_layer.update()
         for name in names:
-            finals[name] = decimate.fit_copy(copies[name], targets[name], name)
+            finals[name] = decimate.fit_copy(
+                copies[name],
+                targets[name],
+                name,
+                fill_holes_sides=hole_sides,
+            )
+            boundary_ratios[name] = round(float(boundary_edge_ratio(copies[name].data)), 6)
+        exempt_sheets = [
+            name for name in names if is_open_sheet(source_map[name], source_map[name].data)
+        ]
+        plan.check_boundary_ratios(boundary_ratios, boundary_limit, exempt=exempt_sheets)
         if sum(finals.values()) > budget["tris"]:
             raise ReduceError(
                 "reduce.unreachable_target",
@@ -238,6 +264,7 @@ def _reduce(
         finals,
         settings,
         shares,
+        boundary_ratios,
         paths,
         device_used,
         texture_px,
@@ -397,6 +424,7 @@ def _within_budget(
     asset_class: str,
     budget: Mapping[str, int],
     stats: Mapping[str, PartStats],
+    boundary_ratios: Mapping[str, float],
     texture_px: int,
 ) -> dict[str, Any]:
     total = sum(item.tris for item in stats.values())
@@ -414,6 +442,7 @@ def _within_budget(
                 "cage_extrusion": None,
                 "max_ray_distance": None,
                 "unbaked_share": None,
+                "boundary_ratio": boundary_ratios[name],
             }
             for name, item in stats.items()
         },
@@ -436,6 +465,7 @@ def _reduced(
     finals: Mapping[str, int],
     settings: Mapping[str, Mapping[str, float]],
     shares: Mapping[str, float],
+    boundary_ratios: Mapping[str, float],
     paths: Mapping[str, Path],
     device: str,
     texture_px: int,
@@ -456,6 +486,7 @@ def _reduced(
                 "cage_extrusion": settings[name]["cage_extrusion"],
                 "max_ray_distance": settings[name]["max_ray_distance"],
                 "unbaked_share": round(float(shares[name]), 6),
+                "boundary_ratio": boundary_ratios[name],
             }
             for name in names
         },
