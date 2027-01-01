@@ -69,7 +69,8 @@ RULES: Final[dict[str, str]] = {
     ),
     "material.node_types": (
         "Bake the material to images and feed the Principled BSDF only from Image Texture, "
-        "Normal Map, and Separate Color nodes (contract section 4)."
+        "Normal Map, and Separate Color nodes (plus the 'glTF Material Output' group node "
+        "for ambient occlusion; contract section 4)."
     ),
     "material.uv_coordinates": (
         "Sample every Image Texture through a UV Map node set to UVMap; remove Generated, "

@@ -22,7 +22,8 @@ from .assets import (
     mobile_collection_name,
     require_armature_name_free,
 )
-from .glb_images import externalize_glb_images
+from .errors import VariantError
+from .glb_images import externalize_glb_images, occlusion_defects
 from .meshes import evaluated_mesh
 from .rest_pose import rest_pose
 from .textures import source_images, write_png
@@ -105,6 +106,7 @@ def export_variants(collection_name: str, category: str, export_root: str) -> di
             _select_only(desktop_objects)
             bpy.ops.export_scene.gltf(filepath=str(desktop_glb), **options)
             externalize_glb_images(desktop_glb, desktop_dir)
+            _require_occlusion("Desktop", desktop_glb)
 
             # The rig keeps its export name, so both files name it the same way. Desktop mesh
             # datablocks move aside with their objects, so Mobile meshes can take the names they
@@ -126,6 +128,7 @@ def export_variants(collection_name: str, category: str, export_root: str) -> di
             _select_only(mobile_export)
             bpy.ops.export_scene.gltf(filepath=str(mobile_glb), **options)
             externalize_glb_images(mobile_glb, mobile_dir)
+            _require_occlusion("Mobile", mobile_glb)
     finally:
         for datablock, original_name in reversed(restores):
             datablock.name = original_name
@@ -234,6 +237,18 @@ def _name_meshes(objects: list[bpy.types.Object]) -> list[tuple[bpy.types.ID, st
         originals.append((obj.data, obj.data.name))
         obj.data.name = obj.name
     return originals
+
+
+def _require_occlusion(variant: str, glb_path: Path) -> None:
+    defects = occlusion_defects(glb_path)
+    if defects:
+        raise VariantError(
+            "export.occlusion_missing",
+            f"{variant} export {glb_path.name} has invalid occlusionTexture wiring: "
+            + "; ".join(defects),
+            "Wire Separate Color.Red into a 'glTF Material Output' group node's 'Occlusion' "
+            "input (rerun bake_materials), then re-export.",
+        )
 
 
 def _to_temp(name: str) -> str:

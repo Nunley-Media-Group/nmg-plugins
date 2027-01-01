@@ -4,7 +4,7 @@
 # Params: {"glb": "res://assets/<Category>/<Name>/<Variant>/<Name>.glb"}
 # Prints exactly one line:
 #   NMG_RESULT {"meshes": [{"name", "tris", "material_slots", "bounds": {"min", "max"},
-#                           "materials": [{"surface", "name", "textures": {slot: res_path}}]}],
+#                           "materials": [{"surface", "name", "ao_enabled", "textures": {slot: res_path}}]}],
 #               "collision": [{"mesh", "body_type", "shape_type"}]}
 # tris is the sum over surfaces of index count / 3 (vertex count / 3 without indices). bounds is
 # each mesh's AABB transformed into the scene root's space, in metres. collision lists every
@@ -85,8 +85,10 @@ func _materials(mesh: Mesh) -> Array:
 		var mat := mesh.surface_get_material(surface)
 		var mat_name := mat.resource_name if mat != null else ""
 		var textures := {}
+		var ao_enabled := false
 		if mat is BaseMaterial3D:
 			var std := mat as BaseMaterial3D
+			ao_enabled = std.ao_enabled
 			_record_texture(textures, "albedo", std.albedo_texture)
 			_record_texture(textures, "normal", std.normal_texture)
 			_record_texture(textures, "roughness", std.roughness_texture)
@@ -96,6 +98,7 @@ func _materials(mesh: Mesh) -> Array:
 		result.append({
 			"surface": surface,
 			"name": mat_name,
+			"ao_enabled": ao_enabled,
 			"textures": textures,
 		})
 	return result

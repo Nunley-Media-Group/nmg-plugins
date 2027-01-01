@@ -17,7 +17,7 @@ import struct
 from pathlib import Path
 from typing import Any, Final
 
-EXTERNAL_TEXTURES_VERSION: Final = "1"
+EXTERNAL_TEXTURES_VERSION: Final = "2"
 _GLB_MAGIC: Final = b"glTF"
 _GLB_VERSION: Final = 2
 _JSON_CHUNK: Final = b"JSON"
@@ -215,4 +215,61 @@ def _write_glb(glb_path: Path, doc: dict[str, Any], bin_data: bytes | None) -> N
     os.replace(tmp, glb_path)
 
 
-__all__ = ["EXTERNAL_TEXTURES_VERSION", "externalize_glb_images"]
+def occlusion_defects(glb_path: Path) -> list[str]:
+    """Return human-readable defects for ORM-backed glTF materials missing valid occlusionTexture.
+
+    Every material carrying ``pbrMetallicRoughness.metallicRoughnessTexture`` must also declare
+    ``occlusionTexture`` resolving to the exact same image source so Godot imports baked AO from
+    the single shared ORM texture without duplication (#388).
+    """
+    parsed = _read_chunks(glb_path.read_bytes())
+    if parsed is None:
+        return []
+    doc, _ = parsed
+    materials = doc.get("materials")
+    textures = doc.get("textures")
+    if not isinstance(materials, list) or not isinstance(textures, list):
+        return []
+
+    def _source_of(tex_ref: Any) -> int | None:
+        if not isinstance(tex_ref, dict):
+            return None
+        tex_idx = tex_ref.get("index")
+        if not isinstance(tex_idx, int) or isinstance(tex_idx, bool):
+            return None
+        if not (0 <= tex_idx < len(textures)):
+            return None
+        tex_obj = textures[tex_idx]
+        if not isinstance(tex_obj, dict):
+            return None
+        src_idx = tex_obj.get("source")
+        if not isinstance(src_idx, int) or isinstance(src_idx, bool):
+            return None
+        return src_idx
+
+    defects: list[str] = []
+    for index, material in enumerate(materials):
+        if not isinstance(material, dict):
+            continue
+        pbr = material.get("pbrMetallicRoughness")
+        if not isinstance(pbr, dict):
+            continue
+        mr_ref = pbr.get("metallicRoughnessTexture")
+        if not isinstance(mr_ref, dict):
+            continue
+        name = str(material.get("name") or f"material[{index}]")
+        occ_ref = material.get("occlusionTexture")
+        if not isinstance(occ_ref, dict):
+            defects.append(f"{name}: missing occlusionTexture")
+            continue
+        mr_src = _source_of(mr_ref)
+        occ_src = _source_of(occ_ref)
+        if mr_src is None or occ_src is None or occ_src != mr_src:
+            defects.append(
+                f"{name}: occlusionTexture source ({occ_src}) != "
+                f"metallicRoughnessTexture source ({mr_src})"
+            )
+    return defects
+
+
+__all__ = ["EXTERNAL_TEXTURES_VERSION", "externalize_glb_images", "occlusion_defects"]

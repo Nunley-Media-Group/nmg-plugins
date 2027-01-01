@@ -37,7 +37,7 @@ from .project import (
 from .runner import GodotRunner, SubprocessGodotRunner, import_project
 
 TEXTURE_SETTINGS_VERSION: Final = "1"
-EXTERNAL_TEXTURES_VERSION: Final = "1"
+EXTERNAL_TEXTURES_VERSION: Final = "2"
 TEXTURE_IMPORTER: Final = '"texture"'
 VARIANTS: Final = ("Desktop", "Mobile")
 VARIANTS_SIDECAR: Final = "nmg-variants.json"
@@ -495,6 +495,14 @@ def verify_mesh_textures(
                         code="import_godot.mismatch",
                         message=f"{variant} mesh {mesh_name} material {mat_name} texture {slot}: "
                         f"expected {want}, imported {actual_label}.",
+                        remediation=_MISMATCH_REMEDIATION,
+                        stage=_STAGE,
+                    )
+                if slot == "ao" and "ao_enabled" in mat_entry and not bool(mat_entry["ao_enabled"]):
+                    raise PipelineError(
+                        code="import_godot.mismatch",
+                        message=f"{variant} mesh {mesh_name} material {mat_name}: "
+                        f"expected ao_enabled=true for {want}, imported ao_enabled=false.",
                         remediation=_MISMATCH_REMEDIATION,
                         stage=_STAGE,
                     )

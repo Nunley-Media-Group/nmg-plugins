@@ -53,8 +53,9 @@ ENVELOPE_SCHEMA_VERSION: Final = 1
 # budgets rather than the raw budget table and override file bytes.
 _STEP_VERSION: Final = "6"
 # Mirrors BAKE_VERSION in the add-on's bake_core/cache.py, which imports bpy.  Only the bake key
-# carries it, so a bake change (#240, #387) misses cached bake outputs without moving _STEP_VERSION.
-_BAKE_VERSION: Final = "3"
+# carries it, so a bake change (#240, #387, #388) misses cached bake outputs without moving
+# _STEP_VERSION.
+_BAKE_VERSION: Final = "4"
 # Mirrors COLLISION_VERSION in nmg_game_dev/godot/collision.py.  Only the import_godot key carries
 # it, so assets finalized before per-class collision (#314) rerun import_godot without moving
 # _STEP_VERSION or invalidating earlier Blender steps.
@@ -68,8 +69,9 @@ _ANIM_LOOP_VERSION: Final = "1"
 _TEXTURE_SETTINGS_VERSION: Final = "1"
 # Mirrors EXTERNAL_TEXTURES_VERSION in nmg_game_dev/godot/textures.py and the add-on's
 # variants_core/glb_images.py. Both export and import_godot carry it, so assets finalized before
-# external-URI GLB textures (#332) re-export and re-import without moving _STEP_VERSION.
-_EXTERNAL_TEXTURES_VERSION: Final = "1"
+# external-URI GLB textures (#332) or glTF Material Output Occlusion (#388) re-export and
+# re-import without moving _STEP_VERSION.
+_EXTERNAL_TEXTURES_VERSION: Final = "2"
 _BUDGET_TABLE: Final = DEFAULT_BUDGET_TABLE
 
 

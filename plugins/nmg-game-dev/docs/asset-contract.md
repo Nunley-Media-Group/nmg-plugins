@@ -101,13 +101,15 @@ viewport or renderer is not done.
     material slot; mark a trim-atlas material with `nmg_trim_atlas` (section 6).
 - Materials must survive glTF export. At export time each material is a Principled
   BSDF fed only by Image Texture nodes sampling `UVMap`, a Normal Map node, and a
-  Separate Color node to split ORM. No procedural texture nodes, no
-  Generated/Object/Position/triplanar coordinates. Author procedurally if you want,
-  then **bake** to images and rewire the material to the baked images. The bake step is
-  `nmggamedev.bake_materials` (see `docs/skills/bake-materials.md`).
-- The `.glb` embeds the base color, normal, and ORM images through glTF's metallic-roughness and
-  occlusion channels, which Godot's `StandardMaterial3D` reads directly. The PNG set is also written
-  beside the `.glb`, because the re-import check (section 8) reads it.
+  Separate Color node to split ORM (`R` to a shared `glTF Material Output` group node's
+  `Occlusion` input, `G` to Roughness, and `B` to Metallic). No other `ShaderNodeGroup` nodes,
+  no procedural texture nodes, and no Generated/Object/Position/triplanar coordinates. Author
+  procedurally if you want, then **bake** to images and rewire the material to the baked images.
+  The bake step is `nmggamedev.bake_materials` (see `docs/skills/bake-materials.md`).
+- The `.glb` references the base color, normal, and ORM images through glTF's metallic-roughness
+  and `occlusionTexture` channels (both pointing at the same ORM image entry so Godot enables
+  `ao_enabled` with zero duplicate image files). The PNG set is also written beside the `.glb`,
+  because the re-import check (section 8) and Godot importer read it.
 - Texture set per material, power-of-two square, PNG:
   - `T_<Name>_<Part>_BC`: base color (sRGB)
   - `T_<Name>_<Part>_N`: normal (Non-Color, OpenGL convention, which Godot uses as is)

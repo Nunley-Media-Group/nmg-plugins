@@ -7,6 +7,11 @@ from collections.abc import Callable
 
 import bpy
 
+from ..utils.materials import (
+    GLTF_OCCLUSION_SOCKET,
+    GLTF_OUTPUT_GROUP_NAME,
+    is_gltf_output_group,
+)
 from .report import finding
 
 _UV_MAP = "UVMap"
@@ -51,6 +56,18 @@ def material_findings(
         )
         return findings
     for node in tree.nodes:
+        if node.type == "GROUP" and is_gltf_output_group(node):
+            occ_socket = node.inputs.get(GLTF_OCCLUSION_SOCKET)
+            if occ_socket is None or not occ_socket.is_linked:
+                findings.append(
+                    finding(
+                        "material.node_types",
+                        material.name,
+                        f"{material.name}: '{GLTF_OUTPUT_GROUP_NAME}' node '{node.name}' must "
+                        f"have its '{GLTF_OCCLUSION_SOCKET}' input linked to Separate Color.Red.",
+                    )
+                )
+            continue
         if node.type not in ALLOWED_NODE_TYPES:
             findings.append(
                 finding(
@@ -58,7 +75,8 @@ def material_findings(
                     material.name,
                     f"{material.name} uses the {node.bl_idname} node '{node.name}'; export "
                     "materials allow only Image Texture, Normal Map, Separate Color, Principled "
-                    "BSDF, Material Output, and the UV Map node that feeds image vectors.",
+                    "BSDF, Material Output, the UV Map node that feeds image vectors, and the "
+                    f"'{GLTF_OUTPUT_GROUP_NAME}' group node for ambient occlusion.",
                 )
             )
         if node.type == "TEX_IMAGE":
