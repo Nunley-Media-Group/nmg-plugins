@@ -28,16 +28,34 @@ routing above does not apply to them.
 ## The loop
 
 1. Inspect the scene: `get_addon_status`, then `get_scene_info`.
-2. Plan: real-world dimensions in metres, the collection `<Name>`, the `asset_class`, and the parts.
+2. Plan & capture references: fetch real-world reference photos (`search_web` / browser tools) and
+   inspect the actual captured images via `read_file` (never prose-only summaries). Record real-world
+   dimensions in metres, the collection `<Name>`, `asset_class`, and parts. For character-to-object
+   interactions, measure the receiving cavity (`measure_receiving_cavity`) and inspect bone-local
+   mesh slices (`inspect_bone_local_slices`) before writing orientation math, and build orthogonal
+   basis frames (`X × Y == Z`, `build_orthonormal_frame`) instead of stacking Euler deltas.
 3. Write one generating script for the asset and change it with localized edits.
 4. Block out the parts inside collection `<Name>`.
-5. Inspect with `inspect_asset`, and render the review views with `render_review`. Read the renders
-   with `look`.
-6. Fix every blocking finding, then repeat step 5 until `passed` is true.
-7. Add detail and materials, and re-run the inspection after each pass. On an `environment_piece`,
-   set `nmg_trim_atlas` to `True` on each trim-atlas material, so its slots are exempt from the
-   per-slot texel density check (`docs/asset-contract.md` §6).
-8. Present the final renders and the inspection summary, then run `/finalize-asset`.
+5. Inspect with `inspect_asset`, run hard-fail biomechanical/contact assertions before rendering
+   (`measure_penetration`), capture clay orthos (`render_clay_orthos`), and render review views
+   (`render_review`, adding `macro`, `end_on`, and `render_cross_section_slice` 2D `Y-Z` / `X-Z`
+   plots for every contact point). Read every render with `look`.
+6. Fix every blocking finding (zero-tolerance clipping: any unwhitelisted `interpenetration` is
+   blocking and may never be rationalized), then repeat step 5 until `passed` is true and every
+   assertion holds (`max_penetration_mm == 0`, `wrist_bend_deg < 22°`, `elbow_angle ∈ [100°, 145°]`,
+   clearance `> 5 mm`, contact `gap <= 2 mm`).
+7. Add detail and materials. Run fast `render_clay_orthos` + `render_comparison_sheet` against the
+   pre-edit baseline and sibling in-game assets *before* starting any 4K Cycles bake. Re-run the
+   inspection after each pass. On an `environment_piece`, set `nmg_trim_atlas` to `True` on each
+   trim-atlas material, so its slots are exempt from the per-slot texel density check
+   (`docs/asset-contract.md` §6).
+8. Run an isolated adversarial visual critic pass comparing orthographic, macro, end-on, and 2D
+   slice renders side-by-side against captured reference photos (silhouette match, wrist
+   straightness, zero interpenetration, zero floating parts/gaps). Present the final renders and
+   the inspection summary, then run `/finalize-asset`.
+
+Static assets without character interactions skip biomechanical/arm-IK checks while still obeying
+zero-tolerance clipping, visual reference capture, and pre-bake clay ortho gates.
 
 Skill definition: `skills/model-asset/SKILL.md`. Blender API reference for the loop's calls:
 `skills/model-asset/references/blender-api.md`.
