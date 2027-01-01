@@ -9,6 +9,7 @@ from pathlib import Path
 import bpy
 
 from ..utils.materials import ALLOWED_UPSTREAM as _ALLOWED_UPSTREAM
+from ..utils.materials import GLTF_OUTPUT_GROUP_NAME, is_gltf_output_group
 from .errors import VariantError
 
 
@@ -24,12 +25,18 @@ def check_baked_material(material: bpy.types.Material) -> None:
         raise _unbaked(material.name, "has no Principled BSDF surface")
 
     stack = [link.from_node for socket in bsdf.inputs for link in socket.links]
+    for node in tree.nodes:
+        if is_gltf_output_group(node):
+            stack.extend(link.from_node for socket in node.inputs for link in socket.links)
     seen: set[str] = set()
     while stack:
         node = stack.pop()
         if node.name in seen:
             continue
         seen.add(node.name)
+        if is_gltf_output_group(node):
+            stack.extend(link.from_node for socket in node.inputs for link in socket.links)
+            continue
         if node.type not in _ALLOWED_UPSTREAM:
             raise _unbaked(
                 material.name, f"feeds the surface from the {node.type} node '{node.name}'"
@@ -37,6 +44,14 @@ def check_baked_material(material: bpy.types.Material) -> None:
         if node.type == "TEX_IMAGE" and node.image is None:
             raise _unbaked(material.name, f"has an Image Texture node '{node.name}' with no image")
         stack.extend(link.from_node for socket in node.inputs for link in socket.links)
+
+    for node in tree.nodes:
+        if node.type == "GROUP" and not is_gltf_output_group(node):
+            raise _unbaked(
+                material.name,
+                f"contains disallowed GROUP node '{node.name}' "
+                f"(only '{GLTF_OUTPUT_GROUP_NAME}' is allowed)",
+            )
 
 
 def _unbaked(material_name: str, detail: str) -> VariantError:

@@ -1,8 +1,8 @@
 {
   "nmg-game-dev": {
-    "version": "0.72.0",
-    "recordedAt": "2027-01-01T00:16:03.618Z",
-    "sha": "ab1b94ececc196b7bb650ce6d4b9a5c160c767eb"
+    "version": "0.72.1",
+    "recordedAt": "2027-01-01T00:40:45.038Z",
+    "sha": "4aeae36505629c1baddcaae66f8a3ea2b06fa238"
   },
   "nmg-router": {
     "version": "0.14.3",

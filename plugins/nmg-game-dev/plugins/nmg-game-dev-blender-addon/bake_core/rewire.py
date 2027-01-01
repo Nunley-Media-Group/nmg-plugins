@@ -1,10 +1,11 @@
 """Export-ready materials that sample the baked PNGs, part naming, and slot reassignment.
 
 A rewired material is a Principled BSDF fed only by Image Texture nodes (BC sRGB into Base Color;
-ORM Non-Color into Separate Color, G to Roughness and B to Metallic; N Non-Color through a Normal
-Map on UVMap). Every Image Texture's Vector input is linked to one UV Map node on UVMap, which the
-contract (section 4, material.uv_coordinates) requires. Leaving it unlinked makes Blender sample
-Generated coordinates, so the export gate would reject the bake output.
+ORM Non-Color into Separate Color, R to glTF Material Output Occlusion, G to Roughness, and B to
+Metallic; N Non-Color through a Normal Map on UVMap). Every Image Texture's Vector input is linked
+to one UV Map node on UVMap, which the contract (section 4, material.uv_coordinates) requires.
+Leaving it unlinked makes Blender sample Generated coordinates, so the export gate would reject
+the bake output.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import bpy
 
 from ..contract_core.texel import TRIM_ATLAS_PROPERTY
 from ..utils.materials import CONTRACT_TEXTURE_RE as _CONTRACT_TEXTURE
-from ..utils.materials import contract_texture_name
+from ..utils.materials import GLTF_OCCLUSION_SOCKET, contract_texture_name, ensure_gltf_output_group
 
 _NUMBER_SUFFIX = re.compile(r"\.\d+$")
 
@@ -119,11 +120,15 @@ def _wire_contract_material(
     normal_map.uv_map = "UVMap"
     uv = nodes.new("ShaderNodeUVMap")
     uv.uv_map = "UVMap"
+    gltf_out = nodes.new("ShaderNodeGroup")
+    gltf_out.node_tree = ensure_gltf_output_group()
+    gltf_out.label = gltf_out.node_tree.name
 
     for image_node in (base, orm, normal):
         links.new(uv.outputs["UV"], image_node.inputs["Vector"])
     links.new(base.outputs["Color"], bsdf.inputs["Base Color"])
     links.new(orm.outputs["Color"], split.inputs["Color"])
+    links.new(split.outputs["Red"], gltf_out.inputs[GLTF_OCCLUSION_SOCKET])
     links.new(split.outputs["Green"], bsdf.inputs["Roughness"])
     links.new(split.outputs["Blue"], bsdf.inputs["Metallic"])
     links.new(normal.outputs["Color"], normal_map.inputs["Color"])

@@ -20,6 +20,11 @@ from typing import Any
 import bpy
 from mathutils import Vector
 
+from ..utils.materials import (
+    GLTF_OCCLUSION_SOCKET,
+    ensure_gltf_output_group,
+    is_gltf_output_group,
+)
 from .report import ContractError
 from .sheet import compose_sheet as _compose
 
@@ -48,6 +53,7 @@ _DATA_KINDS = (
     "collections",
     "meshes",
     "materials",
+    "node_groups",
     "images",
     "lights",
     "cameras",
@@ -664,7 +670,7 @@ def _import_reimported(glb: Path, variant: Path) -> bpy.types.Collection:
 
 
 def _wire_orm(material: bpy.types.Material, variant: Path) -> None:
-    """Route T_<Name>_<Part>_ORM through Separate Color: G to Roughness, B to Metallic."""
+    """Route T_<Name>_<Part>_ORM through Separate Color: R to AO, G to Roughness, B to Metallic."""
     tree = material.node_tree
     if tree is None:
         return
@@ -682,6 +688,8 @@ def _wire_orm(material: bpy.types.Material, variant: Path) -> None:
     for link in list(tree.links):
         if link.to_node == bsdf and link.to_socket.name in {"Roughness", "Metallic"}:
             tree.links.remove(link)
+        elif is_gltf_output_group(link.to_node) and link.to_socket.name == GLTF_OCCLUSION_SOCKET:
+            tree.links.remove(link)
     image = bpy.data.images.load(str(orm), check_existing=False)
     image.colorspace_settings.name = "Non-Color"
     uv = tree.nodes.new("ShaderNodeUVMap")
@@ -689,8 +697,14 @@ def _wire_orm(material: bpy.types.Material, variant: Path) -> None:
     texture = tree.nodes.new("ShaderNodeTexImage")
     texture.image = image
     split = tree.nodes.new("ShaderNodeSeparateColor")
+    gltf_out = next((node for node in tree.nodes if is_gltf_output_group(node)), None)
+    if gltf_out is None:
+        gltf_out = tree.nodes.new("ShaderNodeGroup")
+        gltf_out.node_tree = ensure_gltf_output_group()
+        gltf_out.label = gltf_out.node_tree.name
     tree.links.new(uv.outputs["UV"], texture.inputs["Vector"])
     tree.links.new(texture.outputs["Color"], split.inputs["Color"])
+    tree.links.new(split.outputs["Red"], gltf_out.inputs[GLTF_OCCLUSION_SOCKET])
     tree.links.new(split.outputs["Green"], bsdf.inputs["Roughness"])
     tree.links.new(split.outputs["Blue"], bsdf.inputs["Metallic"])
 
