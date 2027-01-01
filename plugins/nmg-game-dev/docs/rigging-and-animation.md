@@ -275,6 +275,46 @@ vertex weights are set aside while the new attempt is built and checked. A
 failed attempt removes the new rig and restores the earlier one exactly. The
 scene is left as it was before the call.
 
+## Pose math & forearm-roll arm IK
+
+Before authoring procedural pose math or IK constraints on a rigged character:
+
+1. **Inspect bone-local mesh slices first.** Skinned hand/limb meshes can carry baked tilt relative
+   to their bone's local axes. Call `inspect_core.inspect_bone_local_slices(mesh_obj, armature_obj,
+   bone_name)` before computing grip or contact rotations so your frame math matches the real
+   deformed silhouette rather than guessing from bone roll alone.
+2. **Build orthogonal basis frames directly.** Construct target orientations from orthonormalized,
+   sign-checked target vectors (`X × Y == Z` via `inspect_core.build_orthonormal_frame(...)`)
+   instead of stacking incremental Euler deltas onto unknown or flexed animation frames.
+3. **Measure receiving cavities.** Call `inspect_core.measure_receiving_cavity(...)` before fitting
+   hands around grips, levers, or props, and assert zero unwhitelisted penetration with
+   `inspect_core.measure_penetration(..., tolerance_mm=0.0)`.
+
+### Godot 4 `NmgArmIkModifier`
+
+Two-bone arm IK that overrides the `hand` rotation without rotating `lowerarm` creates an abrupt
+candy-wrapper twist at the wrist. The Godot add-on ships `NmgArmIkModifier`
+(`plugins/nmg-game-dev-godot-addon/addons/nmg_game_dev/nmg_arm_ik_modifier.gd`), a statically typed
+`SkeletonModifier3D` that solves two-bone arm IK and distributes hand twist smoothly along
+`lowerarm` via singularity-free swing-twist quaternion decomposition (`q = q_swing * q_twist`) around
+`lowerarm`'s longitudinal axis while preserving exact world-space hand position and orientation.
+
+Key exports (defaults match the `manny` layout; override for custom skeletons or the `_r` side):
+
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `upperarm_bone` | `"upperarm_l"` | Shoulder bone name (use `"upperarm_r"` for right arm) |
+| `lowerarm_bone` | `"lowerarm_l"` | Forearm bone name receiving distributed twist |
+| `hand_bone` | `"hand_l"` | Wrist/hand bone name preserving exact target pose |
+| `twist_ratio` | `0.6` | Fraction (`0.0`–`1.0`) of forearm twist applied to `lowerarm` |
+| `target_node_path` | `NodePath("")` | Optional `Node3D` whose global transform drives the hand |
+| `target_transform` | `Transform3D.IDENTITY` | Direct global target when `use_target_transform` is `true` |
+| `pole_direction` | `Vector3.BACK` | Elbow bend plane hint in skeleton local space |
+
+Pure static helpers `decompose_swing_twist(q, twist_axis)` and
+`distribute_forearm_twist(hand_local_delta, twist_axis, twist_ratio)` expose the twist math directly
+for deterministic unit testing across both left and right bone orientations.
+
 ## Operators
 
 The same functions run from the add-on panel, under the NMG tab:

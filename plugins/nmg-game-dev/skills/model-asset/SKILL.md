@@ -48,32 +48,77 @@ your own judgment. Stop only when the final presentation is written.
 1. Inspect the scene. Call `get_addon_status` for the Blender version and the loaded add-ons, then
    `get_scene_info` for the existing objects and collections. Note any collection that already uses
    the name you plan to use.
-2. Plan the asset. Write the real-world dimensions of every part in metres, the target collection
-   `<Name>`, the `asset_class` (`small_prop`, `standard_prop`, `hero_prop`, `character`,
-   `environment_piece`, or `terrain`), and the list of parts with their placement.
+2. Plan the asset and capture visual references. Use `search_web` / browser tools to fetch real-world
+   reference photos of the asset proportions, ergonomics, and contact posture, then inspect the
+   actual captured images with `read_file` (never rely on prose-only summaries). Write the real-world
+   dimensions of every part in metres, the target collection `<Name>`, the `asset_class`
+   (`small_prop`, `standard_prop`, `hero_prop`, `character`, `environment_piece`, or `terrain`), and
+   the list of parts with their placement. For character-to-object interactions or pose contact,
+   first measure the receiving cavity with `measure_receiving_cavity` and inspect bone-local mesh
+   cross-sections with `inspect_bone_local_slices` before writing orientation math. Construct
+   orientation frames directly from orthogonal target vectors (`X × Y == Z`, orthonormalized and
+   sign-checked) via `build_orthonormal_frame` — never stack incremental Euler deltas on unknown or
+   misposed animation frames.
 3. Write one generating script for the asset with `execute_blender_code`. Keep that one script for
    the whole session. Change it with localized edits to a single part or value; never regenerate the
    whole script from the start.
 4. Block out. Build every part at its planned dimensions as a mesh object inside collection `<Name>`,
    using the plan's metres as the scale.
-5. Inspect and review. Run `inspect_asset` through `execute_blender_code` with the snippet below, and
-   then run `render_review("<Name>", "<out_dir>", 512)` through `execute_blender_code`. It writes the front,
-   back, side, and three-quarter renders. Read each PNG it returns with `look`, and read the report's
-   `findings` and `triangles` fields.
-6. Fix the blocking findings. Every finding with `"blocking": true` (`floating`, `non_manifold`, and
-   `over_budget`) must be fixed with localized edits to the generating script. Look at the renders for
-   each `interpenetration` finding and separate the parts when the overlap is not intended. Repeat
-   step 5 until `passed` is true.
-7. Add detail and materials. Look up shader nodes by type, never by name:
-   `next(n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED")`. Set Principled inputs by their
-   current names, and read enum identifiers at runtime rather than hardcoding them. After each detail
-   or material pass, run the inspection again and fix any new blocking finding. For an
-   `environment_piece`, set the custom property `nmg_trim_atlas` to `True` on each trim-atlas material
-   (`material["nmg_trim_atlas"] = True`), so its slots are exempt from the per-slot texel density check.
-8. Present the result. Show the final multi-view renders with `look`, and summarize the inspection:
+5. Inspect and review. Run `inspect_asset` through `execute_blender_code` with the snippet below,
+   run hard-fail biomechanical/clearance assertions *before* rendering, render fast clay
+   orthographics with `render_clay_orthos`, and run `render_review("<Name>", "<out_dir>", 512)`
+   through `execute_blender_code` for front, back, side, three-quarter, and contact close-up views.
+   For every character-to-object interaction (hands on grips/levers, feet on floor/pegs, seated hip
+   contact), also capture `macro` and `end_on` axis views plus 2D cross-section slice plots
+   (`Y-Z` / `X-Z`) via `render_cross_section_slice`. Read each PNG with `look`, and read the
+   report's `findings` and `triangles` fields.
+6. Fix the blocking findings. Every unwhitelisted finding with `"blocking": true` (`floating`,
+   `non_manifold`, `over_budget`, and `interpenetration`) is a **zero-tolerance blocking defect**
+   — never treat clipping or interpenetration as advisory. Hard-fail assertions must pass verbatim
+   before rendering (`max_penetration_mm == 0`, `wrist_bend_deg < 22°`,
+   `elbow_angle ∈ [100°, 145°]`, palm-normal sign check, mesh-to-mesh clearance `> 5 mm`, contact
+   `gap <= 2 mm`, and real-world parametric dimension bounds). Never rationalize a failed assertion
+   because a perspective render looks "good enough"; fix the mesh, rig, or pose with localized edits
+   to the generating script and repeat step 5 until `passed` is true and every assertion holds.
+7. Add detail and materials. Run fast workbench clay/wireframe pure-orthographic renders
+   (`render_clay_orthos` with `side`, `front`, `top`, and contact close-ups) compared against the
+   pre-edit baseline and sibling in-game assets (`render_comparison_sheet`) *before* starting any
+   4K Cycles bake. Look up shader nodes by type, never by name:
+   `next(n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED")`. Set Principled inputs
+   by their current names, and read enum identifiers at runtime rather than hardcoding them. After
+   each detail or material pass, run the inspection again and fix any new blocking finding. For an
+   `environment_piece`, set the custom property `nmg_trim_atlas` to `True` on each trim-atlas
+   material (`material["nmg_trim_atlas"] = True`), so its slots are exempt from the per-slot texel
+   density check.
+8. Present the result. Before presenting, run an isolated adversarial visual critique pass comparing
+   the pure orthographic, macro contact, end-on axis, and 2D cross-section slice renders side-by-side
+   against the captured reference photos against an explicit defect checklist: silhouette match, wrist
+   straightness, zero interpenetration, and zero floating parts or gaps. Fix any defect it flags
+   before concluding. Show the final multi-view renders with `look`, and summarize the inspection:
    `passed`, the count of blocking and non-blocking findings, `triangles.total` against
    `triangles.budget`, and the `headroom`. Then point the developer to `/finalize-asset` to bake and
    import the asset.
+
+### Spatial, contact & visual-review helpers
+
+For multi-part interactions, posed characters, and pre-bake verification, call these add-on helpers
+directly through `execute_blender_code` (skip biomechanical/arm-IK checks on static assets that have
+no character interaction, while keeping zero-tolerance clipping, captured references, and pre-bake
+clay orthos active for every asset):
+
+- `inspect_core.measure_penetration(source_objs, target_objs, tolerance_mm=0.0)` — depsgraph-evaluated
+  vertex-level penetration check (`max_penetration_mm == 0` required for unwhitelisted pairs).
+- `inspect_core.measure_receiving_cavity(mesh_obj, axis_origin, axis_dir)` — measures the real cavity
+  radius/clearance before fitting a grip, limb, or mating part.
+- `inspect_core.inspect_bone_local_slices(mesh_obj, armature_obj, bone_name)` — detects baked mesh
+  tilt or asymmetry in bone-local coordinates before computing pose rotations.
+- `inspect_core.build_orthonormal_frame(...)` — builds orthonormal `X × Y == Z` basis frames from
+  target vectors instead of stacking incremental Euler rotations.
+- `inspect_core.render_cross_section_slice(objects, plane_origin, plane_normal, out_path)` — writes
+  2D `Y-Z` / `X-Z` cross-section slice PNGs proving zero clipping and contact gap bounds.
+- `contract_core.render.render_clay_orthos(name, out_dir, baseline_collection=..., sibling_collection=...)`
+  and `render_comparison_sheet(...)` — fast ~2 s `BLENDER_WORKBENCH` pure-orthographic clay/wireframe
+  renders compared against pre-edit baseline and sibling assets *before* any 4K Cycles bake.
 
 The inspection snippet for step 5 runs in the live session. Replace `<Name>` and `<asset_class>`
 before running it:
