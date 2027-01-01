@@ -7,8 +7,11 @@ save the root viewport to that PNG and quit. It then reads the PNG header for th
 
 from __future__ import annotations
 
+import json
+import math
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
@@ -32,13 +35,27 @@ __all__ = [
     "EXIT_WARNING_MARKERS",
     "SHOT_GRACE_S",
     "SHOT_NAME_RE",
+    "VisualShotSpec",
     "extract_exit_warnings",
+    "load_visual_manifest",
     "png_size",
     "shot_args",
     "shot_output_path",
     "take_shot",
     "validate_shot_names",
+    "verify_visuals",
 ]
+
+
+@dataclass(frozen=True)
+class VisualShotSpec:
+    """One labeled capture entry for ``verify_visuals`` (cutscene camera or hero region shot)."""
+
+    name: str
+    path: Path
+    after: float = 3.0
+    options: tuple[str, ...] = ()
+    on: tuple[str, ...] = ()
 
 
 def validate_shot_names(on: Sequence[str] | None) -> list[str]:
@@ -224,4 +241,158 @@ def take_shot(
         "width": width,
         "height": height,
         "exit_warnings": exit_warnings,
+    }
+
+
+def load_visual_manifest(manifest_path: Path) -> list[VisualShotSpec]:
+    """Load and validate a JSON manifest of shots for ``verify_visuals`` (#393).
+
+    Accepts either a top-level JSON array of shot objects or ``{"shots": [...]}``. Each entry
+    requires non-empty ``name`` (matching ``SHOT_NAME_RE``) and ``path``, with optional ``after``
+    (default 3.0), ``options`` (string list), and ``on`` (event shot name list).
+    """
+    try:
+        raw: Any = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise PipelineError(
+            code="shot.invalid_spec",
+            message=f"Could not read verify_visuals manifest {manifest_path}: {exc}",
+            remediation="Pass a valid JSON array or {'shots': [...]} manifest file.",
+            stage="shot",
+        ) from exc
+    entries = raw.get("shots") if isinstance(raw, dict) else raw
+    if not isinstance(entries, list) or not entries:
+        raise PipelineError(
+            code="shot.invalid_spec",
+            message=f"Manifest {manifest_path} must contain a non-empty list of shots.",
+            remediation="Add at least one {name, path} entry to the manifest.",
+            stage="shot",
+        )
+    base_dir = manifest_path.resolve().parent
+    specs: list[VisualShotSpec] = []
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            raise PipelineError(
+                code="shot.invalid_spec",
+                message=f"Shot entry at index {index} must be a JSON object.",
+                remediation="Replace each entry with an object holding name and path.",
+                stage="shot",
+            )
+        name = entry.get("name")
+        path = entry.get("path")
+        if not isinstance(name, str) or not name or not SHOT_NAME_RE.match(name):
+            raise PipelineError(
+                code="shot.invalid_spec",
+                message=f"Shot entry at index {index} has invalid name {name!r}.",
+                remediation="Use shot names matching [A-Za-z0-9_-]+.",
+                stage="shot",
+            )
+        if not isinstance(path, str) or not path:
+            raise PipelineError(
+                code="shot.invalid_spec",
+                message=f"Shot entry '{name}' must define a non-empty string path.",
+                remediation="Set path to a .png output path.",
+                stage="shot",
+            )
+        raw_after = entry.get("after", 3.0)
+        if (
+            isinstance(raw_after, bool)
+            or not isinstance(raw_after, int | float)
+            or not math.isfinite(raw_after)
+            or raw_after < 0
+        ):
+            raise PipelineError(
+                code="shot.invalid_spec",
+                message=f"Shot entry '{name}' has invalid after value {raw_after!r}.",
+                remediation="Set after to a finite non-negative number of seconds.",
+                stage="shot",
+            )
+        after = float(raw_after)
+        options = entry.get("options", ())
+        on = entry.get("on", ())
+        if isinstance(options, str) or not isinstance(options, Sequence):
+            raise PipelineError(
+                code="shot.invalid_spec",
+                message=f"Shot entry '{name}' options must be a list of strings.",
+                remediation="Pass options as a JSON array such as ['--scene=cutscene'].",
+                stage="shot",
+            )
+        if isinstance(on, str) or not isinstance(on, Sequence):
+            raise PipelineError(
+                code="shot.invalid_spec",
+                message=f"Shot entry '{name}' on must be a list of shot names.",
+                remediation="Pass on as a JSON array such as ['cam_garage_settled'].",
+                stage="shot",
+            )
+        shot_path = Path(path)
+        if not shot_path.is_absolute():
+            shot_path = base_dir / shot_path
+        specs.append(
+            VisualShotSpec(
+                name=name,
+                path=shot_path,
+                after=after,
+                options=tuple(str(item) for item in options),
+                on=tuple(str(item) for item in on),
+            )
+        )
+    return specs
+
+
+def verify_visuals(
+    project_dir: Path,
+    shots: Sequence[VisualShotSpec],
+    *,
+    runner: GodotRunner | None = None,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Capture a labeled set of settled cutscene and hero-asset shots via ``take_shot`` (#393).
+
+    Runs each shot sequentially through ``NmgLaunch`` (no live Godot editor bridge), checks that
+    names are unique and valid, and aggregates ``shots`` and ``exit_warnings``. When an entry
+    specifies multiple ``on`` names, its item carries ``take_shot``'s ``{"shots": [...]}`` shape.
+    """
+    if not shots:
+        raise PipelineError(
+            code="shot.invalid_spec",
+            message="verify_visuals requires at least one VisualShotSpec.",
+            remediation="Pass one or more cutscene or hero-asset shot specs.",
+            stage="shot",
+        )
+    seen_names: set[str] = set()
+    for spec in shots:
+        if not spec.name or not SHOT_NAME_RE.match(spec.name):
+            raise PipelineError(
+                code="shot.invalid_spec",
+                message=f"Invalid verify_visuals shot name {spec.name!r}.",
+                remediation="Use names matching [A-Za-z0-9_-]+.",
+                stage="shot",
+            )
+        if spec.name in seen_names:
+            raise PipelineError(
+                code="shot.invalid_spec",
+                message=f"Duplicate verify_visuals shot name {spec.name!r}.",
+                remediation="Give each shot entry a unique name.",
+                stage="shot",
+            )
+        seen_names.add(spec.name)
+
+    captured: list[dict[str, Any]] = []
+    all_warnings: list[str] = []
+    for spec in shots:
+        result = take_shot(
+            project_dir,
+            spec.path,
+            spec.after,
+            spec.options,
+            on=spec.on or None,
+            runner=runner,
+            env=env,
+        )
+        captured.append({"name": spec.name, **result})
+        all_warnings.extend(result.get("exit_warnings", []))
+    return {
+        "ok": True,
+        "shots": captured,
+        "exit_warnings": all_warnings,
     }

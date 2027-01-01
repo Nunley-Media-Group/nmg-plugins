@@ -137,6 +137,67 @@ The finalize MCP server exposes the same capture as the `game_screenshot` tool. 
 `{"path", "width", "height", "exit_warnings"}` (or `{"shots": [...], "exit_warnings"}` for several
 names). See [docs/mcp/finalize.md](../mcp/finalize.md#game_screenshot-251).
 
+## Pre-ship visual verification (`verify_visuals`)
+
+Blender Cycles showcase renders can hide Godot 4 Forward+ defects such as flat chalky metallic
+washout (from bright lower-hemisphere sky reflections) and cutscene camera framing/photobombing
+after actors spawn. Run `verify-visuals` against a JSON shot manifest using the existing
+`NmgLaunch` autoload (no live Godot editor bridge):
+
+### 1. Trigger cutscene shots after actors settle
+
+In your cutscene controller or verification scene, wait for physics/actors to settle before calling
+`NmgLaunch.request_shot("<cam_name>")`:
+
+```gdscript
+func _ready() -> void:
+	if not NmgLaunch.has_option("verify-cam"):
+		return
+	var cam_name: String = NmgLaunch.get_option("verify-cam")
+	# Wait for actors, vehicles, and props to settle before capturing.
+	for _frame: int in 10:
+		await get_tree().physics_frame
+	NmgLaunch.request_shot(cam_name)
+```
+
+### 2. Define a shot manifest (`shots.json`)
+
+```json
+{
+  "shots": [
+    {
+      "name": "cam_garage_settled",
+      "path": "build/shots/cam_garage_settled.png",
+      "after": 15,
+      "on": ["cam_garage_settled"],
+      "options": ["--scene=cutscene_garage", "--verify-cam=cam_garage_settled"]
+    },
+    {
+      "name": "hero_lowboy_asphalt",
+      "path": "build/shots/hero_lowboy_asphalt.png",
+      "after": 5,
+      "options": ["--at=MainStreet", "--hero=Lowboy", "--hour=14"]
+    }
+  ]
+}
+```
+
+### 3. Run the manifest and inspect PNGs + `exit_warnings`
+
+```bash
+uv run --project "${CLAUDE_PLUGIN_ROOT}" python -m nmg_game_dev.godot verify-visuals shots.json [--project path/to/game/project.godot]
+```
+
+Like `shot`, `verify-visuals` launches Godot with a display (`headless=False`), so run it on a
+machine with a desktop session (not headless CI). Or call
+`verify_visuals(project_dir, [VisualShotSpec(...)])` from Python (accepts an injectable
+`GodotRunner` for offline tests). Each entry runs through `take_shot` / `NmgLaunch`, writes its PNG,
+and aggregates `shots` and `exit_warnings` (verify `exit_warnings` is `[]` for zero leaked
+resources at exit). Inspect every captured PNG before shipping; if mirror-white metallic parts look
+chalky white in Godot Forward+, address the `pbr.mirror_metallic_washout` advisory warning from
+`bake_core` (lower Base Color to `0.75–0.85`, raise Roughness to `>= 0.18`, or add local
+`ReflectionProbe` / SSR).
+
 ## Failures
 
 | Code | Meaning | Remediation |

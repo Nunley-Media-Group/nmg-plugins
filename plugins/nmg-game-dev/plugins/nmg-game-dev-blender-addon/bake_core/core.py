@@ -198,6 +198,7 @@ def _bake(
             sets = _bake_tiling(sources, names, collection_name, desktop_px)
 
         channel_reports: dict[str, Any] = {}
+        warnings: list[dict[str, Any]] = []
         for item in sets:
             rgba = {channel: pack.read_rgba(image) for channel, image in item.images.items()}
             _pack_rgba(item, rgba, collection_name, mode, out, desktop_px, mobile_px)
@@ -225,6 +226,15 @@ def _bake(
                 check_ao_flat=check_ao_flat,
             )
             channel_reports[mat_name] = ch_report
+            washout = proof.check_mirror_metallic_washout(
+                mat_name,
+                post_arrays["BC"],
+                post_arrays["M"],
+                post_arrays["R"],
+                mask=mask,
+            )
+            if washout is not None:
+                warnings.append(washout)
             ao_entry = ch_report.get("AO", {})
             if check_ao_flat and not bool(ao_entry.get("passed", True)):
                 _discard_outputs(sets, out)
@@ -298,6 +308,7 @@ def _bake(
             baked,
             texel_density=texel_density,
             channel_reports=channel_reports,
+            warnings=warnings,
         )
     cache.write_manifest(out, result)
     return result
@@ -463,6 +474,7 @@ def _rename_only(
     out.mkdir(parents=True, exist_ok=True)
     sets: list[_TextureSet] = []
     channel_reports: dict[str, Any] = {}
+    warnings: list[dict[str, Any]] = []
     with BakeState(collection, meshes) as state:
         state.track_names([*sources, *rewire.contract_images(sources), *tracked_images])
         try:
@@ -486,6 +498,22 @@ def _rename_only(
                 ch_report = proof.compare_channels(pre_post, pre_post, check_ao_flat=False)
                 mat_name = f"M_{collection_name}_{info.part}"
                 channel_reports[mat_name] = ch_report
+                bc_image = info.channel_images["BC"]
+                bc_for_lint = (
+                    pack.srgb_encode(pre_post["BC"])
+                    if (bc_image.is_float or bc_image.colorspace_settings.name != "sRGB")
+                    else pre_post["BC"]
+                )
+                lint_mask = (bc_rgba[..., 3] > 0.5) & (orm_rgba[..., 3] > 0.5)
+                washout = proof.check_mirror_metallic_washout(
+                    mat_name,
+                    bc_for_lint,
+                    pre_post["M"],
+                    pre_post["R"],
+                    mask=lint_mask,
+                )
+                if washout is not None:
+                    warnings.append(washout)
 
                 paths: dict[str, dict[str, Path]] = {"desktop": {}, "mobile": {}}
                 tex_set = _TextureSet(
@@ -529,6 +557,7 @@ def _rename_only(
                 None,
                 texel_density={},
                 channel_reports=channel_reports,
+                warnings=warnings,
                 rename_only=True,
             )
         except Exception:
@@ -598,6 +627,7 @@ def _result(
     *,
     texel_density: dict[str, list[dict[str, Any]]],
     channel_reports: dict[str, Any] | None = None,
+    warnings: list[dict[str, Any]] | None = None,
     rename_only: bool = False,
 ) -> dict[str, Any]:
     desktop_paths = [path for item in sets for path in item.paths["desktop"].values()]
@@ -649,5 +679,6 @@ def _result(
         "texture_bytes_mobile": pack.file_bytes(mobile_paths),
         "proof": proof_payload,
         "texel_density": texel_density,
+        "warnings": list(warnings or ()),
         "summary": summary,
     }

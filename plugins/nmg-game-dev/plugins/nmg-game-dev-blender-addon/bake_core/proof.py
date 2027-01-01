@@ -30,6 +30,12 @@ from .channel_proof import (
     format_flat_ao_failure,
     is_flat_ao,
 )
+from .pbr_lint import (
+    MIRROR_COVERAGE_WARN_PCT,
+    MIRROR_METALLIC_RULE,
+    check_mirror_metallic_washout,
+    mirror_metallic_coverage,
+)
 
 __all__ = [
     "AO_FLAT_MEAN",
@@ -39,6 +45,8 @@ __all__ = [
     "FOCAL_MM",
     "MARGIN",
     "MEAN_TOLERANCE",
+    "MIRROR_COVERAGE_WARN_PCT",
+    "MIRROR_METALLIC_RULE",
     "OUTLIER_DELTA",
     "OUTLIER_TOLERANCE",
     "PROOF_SCENE",
@@ -46,6 +54,7 @@ __all__ = [
     "SAMPLES",
     "SENSOR_MM",
     "channel_stats",
+    "check_mirror_metallic_washout",
     "compare",
     "compare_channels",
     "evaluate_channel_metrics",
@@ -55,6 +64,7 @@ __all__ = [
     "frame_for",
     "is_flat_ao",
     "is_self_occluding",
+    "mirror_metallic_coverage",
     "read_prebake_channel_means",
     "render_three_quarter",
     "within_tolerance",
