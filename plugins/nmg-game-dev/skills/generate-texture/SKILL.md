@@ -1,6 +1,6 @@
 ---
 name: generate-texture
-description: "Generate seamless PBR textures routed via nmg-providers.json (Nano Banana via Antigravity image-generator or Gemini API, local mflux, or procedural Blender materials) with deterministic seam repair and map derivation."
+description: "Generate standalone seamless/tileable PBR textures routed via nmg-providers.json (Nano Banana via Antigravity image-generator or Gemini API, local mflux, or procedural Blender materials) with deterministic seam repair and map derivation. For procedural object-space shader maps baked onto an existing multi-part UV atlas, use model-asset and bake-materials instead."
 required_mcp: [texture-gen]
 required_env: []
 unattended_safe: true
@@ -8,10 +8,16 @@ unattended_safe: true
 
 # Generate Texture
 
-Produces contract-ready seamless albedo textures and optional PBR maps (`_N`, `_R`, `_M`, `_AO`)
-under `SourceArt/Textures/Generated/<name>/`, routed through the project's `textures` provider in
-`nmg-providers.json` (`nano-banana`, `local-mflux`, or `procedural`). Every available provider stays
-callable on demand via explicit per-request prompt overrides without modifying `nmg-providers.json`.
+Produces contract-ready standalone seamless/tileable albedo textures and optional PBR maps
+(`_N`, `_R`, `_M`, `_AO`) under `SourceArt/Textures/Generated/<name>/`, routed through the project's
+`textures` provider in `nmg-providers.json` (`nano-banana`, `local-mflux`, or `procedural`). Every
+available provider stays callable on demand via explicit per-request prompt overrides without
+modifying `nmg-providers.json`.
+
+**Scope boundary:** Use `/generate-texture` for standalone tileable material textures. For
+procedural object-space shader detail passes baked onto an existing multi-part UV atlas (for
+example, directional tire tread on a vehicle wheel atlas), use `/model-asset` and
+`docs/skills/bake-materials.md` instead.
 
 ## Flow
 

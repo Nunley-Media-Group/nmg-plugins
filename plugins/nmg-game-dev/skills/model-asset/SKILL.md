@@ -1,6 +1,6 @@
 ---
 name: model-asset
-description: Use whenever you create or change an asset's geometry or materials in Blender. It models the asset freeform through the Blender MCP with a plan, blockout, spatial inspection, multi-view review, and fix loop
+description: Use whenever you create or change an asset's geometry or materials in Blender, edit an existing .blend headlessly (blender --background), modify gen/*.py procedural generator scripts, or fix visual/geometry bugs. Models freeform through the Blender MCP with a plan, blockout, spatial inspection, multi-view review, and fix loop
 required_mcp: [blender]
 required_env: []
 unattended_safe: true
@@ -8,10 +8,16 @@ unattended_safe: true
 
 # Model Asset
 
-Models one asset freeform in the open Blender session, through `execute_blender_code` and `look`.
+Models one asset freeform in the open Blender session, through `execute_blender_code` and `look`,
+or updates an existing asset via headless `.blend` edits (`blender --background`), `gen/*.py`
+procedural generator scripts, and visual/geometry bug fixes.
 It runs an autonomous loop: plan, block out, inspect the geometry numerically and from rendered
 views, fix each blocking finding with a small edit, and repeat until the checks pass. Use it when a
-developer models an asset in Blender, before `/finalize-asset` bakes and imports it.
+developer models or repairs an asset in Blender, before `/finalize-asset` bakes and imports it.
+
+Procedural object-space shader detail passes baked onto an existing multi-part UV atlas (such as
+directional tire tread) belong in this skill and `docs/skills/bake-materials.md`, not standalone
+`/generate-texture`.
 
 This skill is asset-type agnostic. The plan comes from the developer's description and the asset's
 real-world size; no per-asset recipe applies. Rules that hold for every asset live in

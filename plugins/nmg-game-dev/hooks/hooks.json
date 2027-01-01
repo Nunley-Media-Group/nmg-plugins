@@ -2,7 +2,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "^mcp__.*blender.*__execute_blender_code$",
+        "matcher": "^(mcp__.*blender.*__execute_blender_code|Bash|Edit|Write|MultiEdit|Read|Skill)$",
         "hooks": [
           {
             "type": "command",

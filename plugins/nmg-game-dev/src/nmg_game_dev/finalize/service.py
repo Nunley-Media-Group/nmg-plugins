@@ -38,6 +38,8 @@ BATCH_ENTRY_KEYS: Final = frozenset(
         "material_variants_path",
         "rename_only",
         "collision",
+        "skip_rebake",
+        "export_only",
     }
 )
 
@@ -154,6 +156,8 @@ def build_request(
     material_variants_path: str | Path | None = None,
     rename_only: bool = False,
     collision: object | None = None,
+    skip_rebake: bool = False,
+    export_only: bool = False,
     root: str | Path | None = None,
 ) -> FinalizeRequest:
     """Validate the arguments into a ``FinalizeRequest``, defaulting project files.
@@ -192,6 +196,8 @@ def build_request(
             "material_variants_path": declaration,
             "rename_only": rename_only,
             "collision": collision,
+            "skip_rebake": skip_rebake,
+            "export_only": export_only,
         }
     )
 
@@ -250,6 +256,8 @@ def _request_from_entry(entry: object, shared: Mapping[str, object]) -> Finalize
             material_variants_path=_optional_str(merged.get("material_variants_path")),
             rename_only=bool(merged.get("rename_only", False)),
             collision=merged.get("collision"),
+            skip_rebake=bool(merged.get("skip_rebake", False)),
+            export_only=bool(merged.get("export_only", False)),
         )
     except MissingArgumentError as error:
         raise _EntryError(str(error)) from error

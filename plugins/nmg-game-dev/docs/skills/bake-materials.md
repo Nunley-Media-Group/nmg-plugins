@@ -5,6 +5,16 @@ Bakes whatever materials the agent authored on an asset into the contract textur
 and image textures all bake the same way, so the exported asset looks the same in Godot as it did
 in Blender.
 
+## Scope vs. `/generate-texture`
+
+- Use **`/generate-texture`** for standalone seamless/tileable PBR material textures stored under
+  `SourceArt/Textures/Generated/<name>/`.
+- Use **`/model-asset` + `bake_asset`** for procedural object-space shader maps baked onto an
+  existing multi-part UV atlas (for example, directional tire tread on a wheel atlas).
+- For already-baked assets, use finalize's `--skip-rebake` or `--export-only` fast paths (both
+  validate baked contract materials via `check_baked_material`) instead of writing ad-hoc export
+  scripts.
+
 ## Entry points
 
 All three call one implementation, `bake_core.bake_asset`:

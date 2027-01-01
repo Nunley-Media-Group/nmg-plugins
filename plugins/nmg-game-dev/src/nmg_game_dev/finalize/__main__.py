@@ -216,6 +216,17 @@ def _add_asset_arguments(parser: argparse.ArgumentParser) -> None:
         help="Per-asset collision policy override for mesh assets: none, convex, or trimesh.",
     )
     parser.add_argument(
+        "--skip-rebake",
+        action="store_true",
+        help="Skip Cycles baking after validating that materials are already contract-baked.",
+    )
+    parser.add_argument(
+        "--export-only",
+        action="store_true",
+        help="Skip baking and variant rebuilding; validate, export, reimport, and import existing "
+        "Desktop/Mobile variants.",
+    )
+    parser.add_argument(
         "--material-variants",
         dest="material_variants",
         help="Material-variants declaration. Defaults to <collection>.material-variants.json "
@@ -332,6 +343,8 @@ def _run_single_command(
             material_variants_path=args.material_variants,
             rename_only=args.rename_only,
             collision=args.collision,
+            skip_rebake=args.skip_rebake,
+            export_only=args.export_only,
         )
     except MissingArgumentError as error:
         return _report_error(error.payload(), args.json, out, err)
@@ -390,6 +403,8 @@ def _run_batch_command(
         "device": args.device,
         "rename_only": True if args.rename_only else None,
         "collision": args.collision,
+        "skip_rebake": True if args.skip_rebake else None,
+        "export_only": True if args.export_only else None,
     }
     try:
         entries = (

@@ -49,6 +49,8 @@ def finalize_asset(
     budgets_path: str | None = None,
     material_variants_path: str | None = None,
     collision: str | None = None,
+    skip_rebake: bool = False,
+    export_only: bool = False,
     force: bool = False,
     wait_seconds: float = 0,
     requests: list[dict[str, Any]] | None = None,
@@ -82,6 +84,9 @@ def finalize_asset(
     collision overrides the per-asset collision policy for mesh assets (none, convex, or trimesh);
     precedence is request > sidecar (nmg-variants.json / nmg-asset.json) > nmg-budgets.json assets
     map > asset class default.
+    skip_rebake skips Cycles baking after validating baked contract materials. export_only skips
+    baking and variant rebuilding and re-exports/re-imports existing Desktop and Mobile variants
+    (mutually exclusive with skip_rebake).
     """
     return _logged(
         _finalize_asset(
@@ -93,6 +98,8 @@ def finalize_asset(
             budgets_path=budgets_path,
             material_variants_path=material_variants_path,
             collision=collision,
+            skip_rebake=skip_rebake,
+            export_only=export_only,
             force=force,
             wait_seconds=wait_seconds,
             requests=requests,
@@ -116,6 +123,8 @@ def run_finalize_step(
     budgets_path: str | None = None,
     material_variants_path: str | None = None,
     collision: str | None = None,
+    skip_rebake: bool = False,
+    export_only: bool = False,
     force: bool = False,
     wait_seconds: float = 0,
     wait_for_lock: bool = False,
@@ -129,6 +138,8 @@ def run_finalize_step(
     run first, from the cache when they are already there. wait_for_lock and lock_wait_seconds
     behave as they do for finalize_asset. export_root defaults to <project>/game/assets.
     collision overrides the per-asset collision policy for mesh assets (none, convex, or trimesh).
+    skip_rebake skips baking after validating baked contract materials; export_only skips baking and
+    variants (mutually exclusive with skip_rebake).
     """
     return _logged(
         _run_finalize_step(
@@ -141,6 +152,8 @@ def run_finalize_step(
             budgets_path=budgets_path,
             material_variants_path=material_variants_path,
             collision=collision,
+            skip_rebake=skip_rebake,
+            export_only=export_only,
             force=force,
             wait_seconds=wait_seconds,
             wait_for_lock=wait_for_lock,

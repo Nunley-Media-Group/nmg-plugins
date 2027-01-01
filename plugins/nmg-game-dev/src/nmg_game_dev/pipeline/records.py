@@ -147,7 +147,11 @@ def write_record(
             "started_at": started_at,
             "ended_at": ended_at,
             "nmg_game_dev_version": __version__,
-            "full_run": tuple(requested) == STEP_ORDER,
+            "full_run": (
+                tuple(requested) == STEP_ORDER
+                and not request.skip_rebake
+                and not request.export_only
+            ),
             "steps": [
                 {"step": str(step["step"]), "cache_hit": bool(step["cache_hit"])} for step in steps
             ],

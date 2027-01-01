@@ -149,6 +149,24 @@ def ordered_steps(steps: tuple[str, ...] | list[str]) -> tuple[StepName, ...]:
     return tuple(name for name in STEP_ORDER if name in needed)
 
 
+def effective_steps(
+    steps: tuple[str, ...] | list[str],
+    *,
+    skip_rebake: bool = False,
+    export_only: bool = False,
+) -> tuple[StepName, ...]:
+    """Return ``ordered_steps(steps)`` with ``bake`` (and ``variants`` for ``export_only``) skipped.
+
+    Default flags (both ``False``) return the exact ``ordered_steps`` tuple unchanged (#392).
+    """
+    chain = ordered_steps(steps)
+    if export_only:
+        return tuple(name for name in chain if name not in ("bake", "variants"))
+    if skip_rebake:
+        return tuple(name for name in chain if name != "bake")
+    return chain
+
+
 def budget_fingerprint(budgets_path: Path | None, asset_class: str) -> str:
     """Return a hash of the effective Desktop and Mobile budgets for ``asset_class``.
 
@@ -233,6 +251,10 @@ def settings_hash(
         settings["material_variants"] = material_variants_fingerprint(
             request.material_variants_path
         )
+        if request.skip_rebake:
+            settings["skip_rebake"] = True
+        if request.export_only:
+            settings["export_only"] = True
     elif step == "bake":
         settings |= {
             "collection": request.collection,
@@ -245,6 +267,8 @@ def settings_hash(
         settings["budgets"] = budgets
     elif step == "variants":
         settings |= {"collection": request.collection, "asset_class": request.asset_class}
+        if request.skip_rebake:
+            settings["skip_rebake"] = True
         settings["budgets"] = budgets
     elif step == "export":
         settings |= {
@@ -259,6 +283,10 @@ def settings_hash(
         )
         if request.collision is not None:
             settings["collision"] = request.collision
+        if request.skip_rebake:
+            settings["skip_rebake"] = True
+        if request.export_only:
+            settings["export_only"] = True
     elif step == "reimport":
         settings["collection"] = request.collection
     elif step == "import_godot":

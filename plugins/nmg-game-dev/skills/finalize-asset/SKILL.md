@@ -31,11 +31,14 @@ there is no editor to open and no live-editor bridge.
    consumer project `export_root` is `game/assets`, inside the Godot project. Add `blend`,
    `budgets_path`, `material_variants_path`, or `collision` (`"none"`, `"convex"`, or `"trimesh"`
    to override class-level mesh collision, e.g. for dynamic vehicle pawns or mission-toggled
-   interiors) when they apply. Pass `force: true` only when the
+   interiors) when they apply. For already-baked assets, pass `skip_rebake: true` (`--skip-rebake`)
+   to skip Cycles baking after baked-material validation, or `export_only: true` (`--export-only`)
+   to skip baking and variant rebuilding when Desktop and Mobile variants already exist (mutually
+   exclusive). Never bypass finalize with ad-hoc `.glb` export scripts. Pass `force: true` only when the
    developer asks to rerun every step. Pass `wait_seconds: 150` so a small asset returns its result in
    the same call.
    To finalize several collections, call `finalize_asset` once with `requests`: a list with one object
-   per collection, each taking the same keys (an entry sets its own `material_variants_path`, `compatible_with`, and `collision`).
+   per collection, each taking the same keys (an entry sets its own `material_variants_path`, `compatible_with`, `collision`, `skip_rebake`, and `export_only`).
    Top-level `category`, `asset_class`, and `export_root` fill in any key an entry leaves out. The collections run one at a time, in the order
    given, under one job lock, so a batch never interleaves with another finalize job. Pass
    `fail_fast: true` only when one failure should skip the rest. By default the other collections still
