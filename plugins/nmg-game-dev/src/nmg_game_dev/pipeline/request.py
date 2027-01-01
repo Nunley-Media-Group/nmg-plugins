@@ -56,6 +56,11 @@ class FinalizeRequest(BaseModel):
         collision: Optional per-asset collision policy override for mesh assets (``"none"``,
             ``"convex"``, or ``"trimesh"``).  ``None`` falls back to sidecars,
             ``nmg-budgets.json``, and the asset class default (#391).
+        skip_rebake: When ``True``, skip ``bake`` after confirming materials are already
+            contract-baked (#392). Mutually exclusive with ``export_only``.
+        export_only: When ``True``, skip ``bake`` and ``variants``, validate contract and
+            existing Desktop/Mobile variants, then export, reimport, and import into Godot (#392).
+            Mutually exclusive with ``skip_rebake``.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -72,6 +77,8 @@ class FinalizeRequest(BaseModel):
     collision: CollisionPolicy | None = None
     compatible_with: tuple[str, ...] = ()
     rename_only: bool = False
+    skip_rebake: bool = False
+    export_only: bool = False
 
     @field_validator("collision", mode="before")
     @classmethod
@@ -97,6 +104,10 @@ class FinalizeRequest(BaseModel):
     def _not_itself(self) -> FinalizeRequest:
         if f"{self.category}/{self.collection}" in self.compatible_with:
             raise ValueError("compatible_with must not name the asset being finalized")
+        if self.skip_rebake and self.export_only:
+            raise ValueError("skip_rebake and export_only are mutually exclusive")
+        if self.rename_only and (self.skip_rebake or self.export_only):
+            raise ValueError("rename_only cannot be combined with skip_rebake or export_only")
         return self
 
     def to_json_dict(self) -> dict[str, object]:

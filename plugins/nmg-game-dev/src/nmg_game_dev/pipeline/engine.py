@@ -49,9 +49,9 @@ from .steps import (
     blobs_for,
     budget_fingerprint,
     chain_input,
+    effective_steps,
     envelope_outputs,
     gate_outputs,
-    ordered_steps,
     output_hash,
     settings_hash,
 )
@@ -153,7 +153,11 @@ def execute(
         clients=clients if clients is not None else FinalizeClients(),
         progress=progress,
     )
-    chain = ordered_steps(tuple(steps))
+    chain = effective_steps(
+        tuple(steps),
+        skip_rebake=request.skip_rebake,
+        export_only=request.export_only,
+    )
     budgets = budget_fingerprint(request.budgets_path, request.asset_class)
     collision_policy = _effective_collision_policy(request)
     whole_steps = [step for step in chain if not STEPS[step].per_clip]
@@ -183,7 +187,10 @@ def execute(
     )
     session_holds_result = bool(alias_mode and alias is not None and alias.get("loaded_back"))
     load_back_needed = (
-        request.blend is None and "import_godot" in chain and not session_holds_result
+        request.blend is None
+        and "variants" in chain
+        and "import_godot" in chain
+        and not session_holds_result
     )
 
     input_hash = asset_hash

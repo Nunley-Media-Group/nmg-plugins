@@ -15,12 +15,14 @@
           "budgets_path": {"type": ["string", "null"]},
           "material_variants_path": {"type": ["string", "null"]},
           "collision": {"type": ["string", "null"], "enum": ["none", "convex", "trimesh", null], "description": "Optional per-asset collision policy override for mesh assets (none, convex, or trimesh). Precedence: request > sidecar (nmg-variants.json / nmg-asset.json) > nmg-budgets.json assets map > class default."},
+          "skip_rebake": {"type": "boolean", "default": false, "description": "Skip Cycles baking after validating that materials are already contract-baked. Mutually exclusive with export_only."},
+          "export_only": {"type": "boolean", "default": false, "description": "Skip baking and variant rebuilding; validate, export, reimport, and import existing Desktop and Mobile variants. Mutually exclusive with skip_rebake."},
           "force": {"type": "boolean", "default": false},
           "wait_seconds": {"type": "number", "minimum": 0, "maximum": 150, "default": 0},
           "requests": {
             "type": ["array", "null"],
             "items": {"type": "object"},
-            "description": "A batch: finalize request objects with the collection keys (collection, category, asset_class, export_root, blend, budgets_path, device, compatible_with, material_variants_path, collision). Exclusive with collection."
+            "description": "A batch: finalize request objects with the collection keys (collection, category, asset_class, export_root, blend, budgets_path, device, compatible_with, material_variants_path, collision, skip_rebake, export_only). Exclusive with collection."
           },
           "fail_fast": {"type": "boolean", "default": false},
           "skip_up_to_date": {"type": "boolean", "default": false, "description": "Batch only (requests). An item that check_finalized reports up to date runs no step and is counted under result.batch.up_to_date. With collection, the call fails with finalize.invalid_request."},
@@ -33,7 +35,7 @@
     },
     {
       "name": "run_finalize_step",
-      "description": "Run one finalize step (validate, bake, variants, export, export_anims, reimport, import_godot, or import_anims) through the same implementation finalize_asset uses; the steps it depends on run first, from the cache when they are there. export_root defaults to <project>/game/assets. collision overrides the per-asset collision policy for mesh assets (none, convex, or trimesh). Returns {job_id, status} at once, or the finished result within wait_seconds (0-150). wait_for_lock and lock_wait_seconds bound the wait for another job's lock.",
+      "description": "Run one finalize step (validate, bake, variants, export, export_anims, reimport, import_godot, or import_anims) through the same implementation finalize_asset uses; the steps it depends on run first, from the cache when they are there. export_root defaults to <project>/game/assets. collision overrides the per-asset collision policy for mesh assets (none, convex, or trimesh). skip_rebake skips baking after baked-material validation; export_only skips baking and variants. Returns {job_id, status} at once, or the finished result within wait_seconds (0-150). wait_for_lock and lock_wait_seconds bound the wait for another job's lock.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -46,6 +48,8 @@
           "budgets_path": {"type": ["string", "null"]},
           "material_variants_path": {"type": ["string", "null"]},
           "collision": {"type": ["string", "null"], "enum": ["none", "convex", "trimesh", null], "description": "Optional per-asset collision policy override for mesh assets (none, convex, or trimesh). Precedence: request > sidecar (nmg-variants.json / nmg-asset.json) > nmg-budgets.json assets map > class default."},
+          "skip_rebake": {"type": "boolean", "default": false, "description": "Skip Cycles baking after validating that materials are already contract-baked. Mutually exclusive with export_only."},
+          "export_only": {"type": "boolean", "default": false, "description": "Skip baking and variant rebuilding; validate, export, reimport, and import existing Desktop and Mobile variants. Mutually exclusive with skip_rebake."},
           "force": {"type": "boolean", "default": false},
           "wait_seconds": {"type": "number", "minimum": 0, "maximum": 150, "default": 0},
           "wait_for_lock": {"type": "boolean", "default": false},

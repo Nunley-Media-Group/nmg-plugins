@@ -69,6 +69,8 @@ def finalize_asset(
     budgets_path: str | None = None,
     material_variants_path: str | None = None,
     collision: str | None = None,
+    skip_rebake: bool = False,
+    export_only: bool = False,
     force: bool = False,
     wait_seconds: float = 0,
     requests: list[dict[str, Any]] | None = None,
@@ -102,6 +104,8 @@ def finalize_asset(
             "blend": blend,
             "budgets_path": budgets_path,
             "collision": collision,
+            "skip_rebake": skip_rebake if skip_rebake else None,
+            "export_only": export_only if export_only else None,
         }
         try:
             batch = build_batch(requests, defaults=defaults)
@@ -136,6 +140,8 @@ def finalize_asset(
             material_variants_path,
             compatible_with,
             collision,
+            skip_rebake,
+            export_only,
         )
     except _InvalidRequestError as error:
         return {"error": error.payload}
@@ -163,6 +169,8 @@ def run_finalize_step(
     budgets_path: str | None = None,
     material_variants_path: str | None = None,
     collision: str | None = None,
+    skip_rebake: bool = False,
+    export_only: bool = False,
     force: bool = False,
     wait_seconds: float = 0,
     wait_for_lock: bool = False,
@@ -184,6 +192,8 @@ def run_finalize_step(
             material_variants_path,
             compatible_with,
             collision,
+            skip_rebake,
+            export_only,
         )
     except PipelineError as error:
         return {"error": error_dict(error)}
@@ -456,6 +466,8 @@ def _request(
     material_variants_path: str | None = None,
     compatible_with: list[str] | None = None,
     collision: object | None = None,
+    skip_rebake: bool = False,
+    export_only: bool = False,
 ) -> FinalizeRequest:
     try:
         return build_request(
@@ -468,6 +480,8 @@ def _request(
             material_variants_path=material_variants_path,
             compatible_with=compatible_with or (),
             collision=collision,
+            skip_rebake=skip_rebake,
+            export_only=export_only,
         )
     except MissingArgumentError as error:
         raise _InvalidRequestError(error.payload()) from error

@@ -2,7 +2,7 @@
   "model-asset-reminder": {
     "PreToolUse": [
       {
-        "matcher": ".*execute_blender_code$",
+        "matcher": ".*execute_blender_code$|^(run_command|edit_file|write_file|read_file|view_file)$",
         "hooks": [
           {
             "type": "command",
